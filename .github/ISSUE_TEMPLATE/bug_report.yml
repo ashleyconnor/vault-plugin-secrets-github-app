@@ -1,0 +1,41 @@
+name: Bug report
+description: Something doesn't work as documented.
+labels: [bug]
+body:
+  - type: markdown
+    attributes:
+      value: |
+        Please don't report security vulnerabilities here; see SECURITY.md.
+        Remove tokens, keys and private repository names from anything you paste.
+  - type: textarea
+    id: what-happened
+    attributes:
+      label: What happened
+      description: What you did, what you expected, and what happened instead.
+    validations:
+      required: true
+  - type: textarea
+    id: reproduce
+    attributes:
+      label: Steps to reproduce
+      description: Role config, the commands you ran, and the error.
+      render: shell
+  - type: input
+    id: plugin-version
+    attributes:
+      label: Plugin version
+      placeholder: v0.1.0
+    validations:
+      required: true
+  - type: input
+    id: vault-version
+    attributes:
+      label: Vault version
+      placeholder: "1.21.0"
+    validations:
+      required: true
+  - type: textarea
+    id: logs
+    attributes:
+      label: Relevant Vault logs
+      render: text

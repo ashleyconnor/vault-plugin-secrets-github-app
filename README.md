@@ -1,8 +1,19 @@
 # vault-plugin-secrets-github-app
 
+[![CI](https://github.com/ashleyconnor/vault-plugin-secrets-github-app/actions/workflows/ci.yml/badge.svg)](https://github.com/ashleyconnor/vault-plugin-secrets-github-app/actions/workflows/ci.yml)
+[![License: MPL-2.0](https://img.shields.io/badge/license-MPL--2.0-blue.svg)](LICENSE)
+
 A HashiCorp Vault secrets engine that mints short-lived, narrowly scoped **GitHub App installation tokens** and **revokes them early** when the Vault lease is revoked. Built for GitHub Actions workflows that authenticate with OIDC.
 
 > **Status: pre-release.** The v1 features in `docs/DESIGN.md` are built and pass unit tests and integration tests in a real Vault container against a fake GitHub API. Not yet run against real GitHub beyond the revocation scripts.
+
+## Install
+Download the plugin for your Vault server's platform from the [latest release](https://github.com/ashleyconnor/vault-plugin-secrets-github-app/releases/latest), save it in Vault's `plugin_directory` as `vault-plugin-secrets-github-app`, and register it with its hash from the release's `SHA256SUMS`:
+```bash
+vault plugin register -sha256=<hash> -version=vX.Y.Z secret vault-plugin-secrets-github-app
+vault secrets enable -path=github-app -plugin-version=vX.Y.Z vault-plugin-secrets-github-app
+```
+[SECURITY.md](SECURITY.md#verifying-releases) shows how to verify a download. Changes are listed in [CHANGELOG.md](CHANGELOG.md).
 
 **New here? Start with the [tutorial](docs/TUTORIAL.md)**: create the App, install the plugin, let Actions runs log in, and get a token scoped to the run's own repo. More recipes, early revocation, tighter scoping and troubleshooting are in [docs/ADVANCED.md](docs/ADVANCED.md).
 
@@ -30,6 +41,8 @@ make test    # go test -race
 make build   # bin/vault-plugin-secrets-github-app, bin/github-app-webhook-relay
 make integration   # needs Docker
 ```
+
+CI runs these on every push and pull request, with the integration tests on Vault 1.19, 1.20 and 1.21. See [CONTRIBUTING.md](CONTRIBUTING.md) for the workflow and how releases are cut.
 
 `make integration` cross-compiles the plugin for Linux, starts `hashicorp/vault` in dev mode with testcontainers, registers the plugin by checksum, and points it at `internal/fakegithub` running in the test process. The fake checks the App JWT the way GitHub does and records every token, so the tests can check that revoking a lease deletes the token. The Actions flow is tested through Vault's real JWT auth, which validates test-signed OIDC tokens with `jwt_validation_pubkeys`, so no OIDC issuer is needed. `VAULT_IMAGE` overrides the image (default `hashicorp/vault:1.21`), and `PLUGIN_GOARCH` overrides the plugin's architecture if it differs from your machine's.
 
@@ -59,3 +72,9 @@ With the same three variables set:
 scripts/revocation/test-revoke.sh
 scripts/revocation/test-revoke-surfaces.sh
 ```
+
+## Contributing and security
+See [CONTRIBUTING.md](CONTRIBUTING.md), [SUPPORT.md](SUPPORT.md) and the [Code of Conduct](CODE_OF_CONDUCT.md). Please report vulnerabilities privately as described in [SECURITY.md](SECURITY.md).
+
+## License
+[Mozilla Public License 2.0](LICENSE).

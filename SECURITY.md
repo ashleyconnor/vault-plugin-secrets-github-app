@@ -1,0 +1,36 @@
+# Security policy
+
+This plugin holds a GitHub App private key and issues GitHub tokens, so we take
+reports seriously.
+
+## Reporting a vulnerability
+
+Please **do not open a public issue**. Report it privately through GitHub:
+**Security → Report a vulnerability** on this repository
+([private vulnerability reporting](https://docs.github.com/en/code-security/security-advisories/guidance-on-reporting-and-writing-information-about-vulnerabilities/privately-reporting-a-security-vulnerability)).
+
+Include what you found, how to reproduce it, the plugin and Vault versions, and
+the impact you expect. You should get a reply within a week. We'll agree a
+disclosure date with you and credit you in the advisory unless you'd rather not.
+
+## Supported versions
+
+Only the latest release gets security fixes while the project is before 1.0.0.
+
+## Scope
+
+In scope: the plugin, `github-app-webhook-relay`, and the release artifacts.
+Problems in Vault itself or in GitHub should go to
+[HashiCorp](https://www.hashicorp.com/security) or
+[GitHub](https://bounty.github.com/) respectively.
+
+## Verifying releases
+
+Each release lists `SHA256SUMS` for its binaries. Register the plugin with the
+matching hash (`vault plugin register -sha256=...`). Where the release has build
+provenance, check a binary with:
+
+```bash
+gh attestation verify vault-plugin-secrets-github-app_vX.Y.Z_linux_amd64 \
+  --repo ashleyconnor/vault-plugin-secrets-github-app
+```

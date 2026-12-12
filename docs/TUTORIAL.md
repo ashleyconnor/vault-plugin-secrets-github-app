@@ -68,7 +68,7 @@ gh api users/ashleyconnor --jq .id     # 458214
 
 ## 2. Install the plugin
 
-Build it, copy it into the server's `plugin_directory`, then register and enable it:
+Download a release binary (see the [README](../README.md#install)), or build it, copy it into the server's `plugin_directory`, then register and enable it:
 
 ```bash
 make build VERSION=v0.1.0
