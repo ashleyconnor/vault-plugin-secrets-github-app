@@ -654,7 +654,7 @@ Run it with:
 | --------------------------- | -------------------------------------------------- |
 | `GITHUB_WEBHOOK_SECRET`     | The App's webhook secret (required).               |
 | `VAULT_ADDR`, `VAULT_TOKEN` | Vault and the relay's revoke-only token.           |
-| `GITHUB_APP_MOUNT`               | Mount path, default `github-app`.                       |
+| `GITHUB_APP_MOUNT`          | Mount path, default `github-app`.                  |
 | `LISTEN_ADDR`               | Default `:8080`. Serves `/webhook` and `/healthz`. |
 
 ```bash
@@ -663,6 +663,8 @@ GITHUB_WEBHOOK_SECRET=... VAULT_ADDR=https://vault.example.com VAULT_TOKEN=... b
 ```
 
 Then point the App's webhook URL at `https://<relay-host>/webhook` and subscribe it to **Workflow run** events (in the App settings from [tutorial step 1](TUTORIAL.md#1-create-a-github-app); set a webhook secret and tick **Active**). The relay itself speaks plain HTTP: put TLS in front of it (a load balancer or reverse proxy).
+
+To deploy it with Terraform, with the GitHub webhook and a Vault auth role instead of a static token, see [`examples/terraform`](../examples/terraform/README.md). It has two versions: AWS Lambda, where a receiver function queues runs on SQS for a worker function to revoke (`cmd/github-app-webhook-relay-lambda`), and ECS Fargate, which runs this server.
 
 ## Tighter scoping: one login role per trust level
 
@@ -1045,7 +1047,7 @@ A streamterm run reading the role (token values redacted here):
 
 ## Install and upgrade
 
-`VERSION` is written into the binary, and Vault requires it to match the version you register. To build for a Linux server from a Mac:
+Release binaries carry their version, and Vault requires it to match the version you register. To build your own for a Linux server from a Mac, stamp the version in the same way:
 
 ```bash
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build \

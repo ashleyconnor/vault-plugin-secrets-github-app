@@ -6,7 +6,7 @@
 //
 //	GITHUB_WEBHOOK_SECRET  the App's webhook secret (required)
 //	VAULT_ADDR, VAULT_TOKEN and the other standard VAULT_* variables
-//	GITHUB_APP_MOUNT            secrets engine mount path (default "github-app")
+//	GITHUB_APP_MOUNT       secrets engine mount path (default "github-app")
 //	LISTEN_ADDR            listen address (default ":8080")
 //
 // The Vault token needs only: path "<mount>/runs/+/revoke" { capabilities = ["update"] }.

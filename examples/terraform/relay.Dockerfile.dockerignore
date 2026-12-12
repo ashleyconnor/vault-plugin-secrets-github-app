@@ -1,0 +1,6 @@
+# Only the Go sources go into the image build.
+*
+!go.mod
+!go.sum
+!cmd/
+!internal/

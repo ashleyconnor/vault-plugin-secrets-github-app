@@ -98,7 +98,6 @@ func New(appID int64, keys ...*rsa.PublicKey) (*Server, error) {
 	return s, nil
 }
 
-// Close stops the server.
 // DefaultGrants are the permissions every installation has unless
 // SetInstallation says otherwise.
 var DefaultGrants = map[string]string{
@@ -181,6 +180,7 @@ func (s *Server) getInstallation(w http.ResponseWriter, r *http.Request) {
 
 var accessRank = map[string]int{"read": 1, "write": 2, "admin": 3}
 
+// Close stops the server.
 func (s *Server) Close() { _ = s.srv.Close() }
 
 // AddKey makes the App accept JWTs signed by key, like uploading a second key

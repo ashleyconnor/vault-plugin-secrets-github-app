@@ -4,30 +4,7 @@ Citations refer to `REFERENCES.md`. Background and decisions are in `SUMMARY.md`
 
 ## Flow
 
-```mermaid
-sequenceDiagram
-    participant Job as GitHub Actions job
-    participant JWT as Vault JWT auth
-    participant Plugin as github-app plugin
-    participant GH as GitHub API
-    participant Relay as github-app-webhook-relay
-
-    Job->>Job: request OIDC token (id-token: write)
-    Job->>JWT: login (role bound to repo / ref / workflow claims)
-    JWT-->>Job: Vault token
-    Job->>Plugin: read github-app/token/#lt;role#gt;
-    Plugin->>GH: sign App JWT, POST /app/installations/{id}/access_tokens<br/>{repository_ids, permissions} fixed by the role
-    GH-->>Plugin: installation token
-    Plugin-->>Job: installation token + lease
-    Note over Job: job uses the token
-    Job->>Plugin: end of job: vault lease revoke (post-step)
-    Plugin->>GH: DELETE /installation/token
-    Note over GH,Relay: backstop if the job dies first
-    GH->>Relay: workflow_run completed webhook
-    Relay->>Relay: HMAC check, retries
-    Relay->>Plugin: github-app/runs/#lt;run_id#gt;/revoke run_attempt=N
-    Plugin->>GH: close attempts #le; N, then DELETE their tokens
-```
+The sequence diagram is in the [README](../README.md#how-it-works).
 
 ## What is implemented
 
@@ -182,5 +159,5 @@ Default is Vault's JWT auth, with `user_claim = run_id` so `DisplayName` reaches
 4. **Git revocation lag.** Under 5s observed on one public-repo run [E2]. A private-repo check needs the App to hold `contents` permission.
 5. **Stateless token format.** `X-GitHub-Stateless-S2S-Token: disabled` did not return an opaque token for the test App [E1]. Revocation worked either way, but GitHub could change behaviour; keep `scripts/revocation/` as a regression check.
 6. **Writing on the read path.** Token reads now write the run index and role stats. On a performance standby a write returns `ErrReadOnly` and Vault forwards the request to the active node; issuing a lease needs the active node anyway. A stats write failure never fails a request; a run-index failure does (fail closed). Not tested on Enterprise performance standbys.
-7. **Prior art not reviewed.** The boh-dan fork [4] and olksdr plugin [5]. Check before settling on a rewrite.
-8. **Licence and module path.** Not chosen. The module is `github.com/ashleyconnor/vault-plugin-secrets-github-app` as a placeholder.
+7. **Prior art not reviewed.** The boh-dan fork [4] and olksdr plugin [5]. The plugin is a rewrite; they may still hold fixes worth borrowing.
+8. **Answered: licence and module path.** MPL-2.0, module `github.com/ashleyconnor/vault-plugin-secrets-github-app`.

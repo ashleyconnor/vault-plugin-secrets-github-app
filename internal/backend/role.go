@@ -13,8 +13,8 @@ import (
 	"github.com/ashleyconnor/vault-plugin-secrets-github-app/internal/github"
 )
 
-// role is the Postgres-style "what may this token do" definition. Whoever can
-// read token/<role> gets exactly this scope; callers cannot widen it.
+// role defines what a token may do. Whoever can read token/<role> gets exactly
+// this scope; callers cannot widen it.
 type role struct {
 	InstallationID       int64             `json:"installation_id"`
 	RepositoryIDs        []int64           `json:"repository_ids"`

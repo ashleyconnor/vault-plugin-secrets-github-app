@@ -55,11 +55,24 @@ type Revoker interface {
 	RevokeRun(ctx context.Context, runID string, attempt int64) (revoked int, err error)
 }
 
+// Queue hands a completed run to something else to revoke, such as an SQS
+// queue read by another function. QueueRun must be safe to call more than
+// once for the same run: the revoke it leads to is idempotent.
+type Queue interface {
+	QueueRun(ctx context.Context, runID string, attempt int64, delivery string) error
+}
+
 // Handler is the webhook endpoint. The zero value of every limit means its default.
 type Handler struct {
 	Secret  []byte
 	Revoker Revoker
-	Log     *slog.Logger
+	// Queue, when set, replaces Revoker: a completed run is queued, not
+	// revoked here, and nothing is retried in the background. A failed
+	// QueueRun is answered 502, so GitHub shows the delivery as failed and it
+	// can be redelivered by hand. Use it where the process can't outlive the
+	// request, such as AWS Lambda.
+	Queue Queue
+	Log   *slog.Logger
 	// Timeout bounds each Vault call; GitHub gives up on a delivery after 10s.
 	Timeout time.Duration
 	// MaxInFlight bounds deliveries handled at once; more get 503.
@@ -214,6 +227,10 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	runID := strconv.FormatInt(ev.WorkflowRun.ID, 10)
 	attempt := ev.WorkflowRun.RunAttempt
+	if h.Queue != nil {
+		h.queue(r.Context(), w, ev, runID, attempt, delivery)
+		return
+	}
 	n, err := h.revoke(r.Context(), runID, attempt)
 	if err == nil {
 		h.markHandled(delivery)
@@ -236,6 +253,23 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.wg.Add(1)
 	go h.retry(runID, attempt, delivery)
 	reply(w, http.StatusAccepted, map[string]any{"run_id": runID, "run_attempt": attempt, "error": "revoke failed; retrying in the background"})
+}
+
+func (h *Handler) queue(ctx context.Context, w http.ResponseWriter, ev *github.WorkflowRunEvent, runID string, attempt int64, delivery string) {
+	if h.Timeout > 0 {
+		var cancel context.CancelFunc
+		ctx, cancel = context.WithTimeout(ctx, h.Timeout)
+		defer cancel()
+	}
+	if err := h.Queue.QueueRun(ctx, runID, attempt, delivery); err != nil {
+		h.log().Error("run queue failed", "run_id", runID, "run_attempt", attempt, "delivery", delivery, "error", err)
+		reply(w, http.StatusBadGateway, map[string]any{"run_id": runID, "error": "could not queue the revoke"})
+		return
+	}
+	h.markHandled(delivery)
+	h.log().Info("run queued for revoke", "run_id", runID, "run_attempt", attempt, "repository", ev.Repository.FullName,
+		"conclusion", ev.WorkflowRun.Conclusion, "delivery", delivery)
+	reply(w, http.StatusAccepted, map[string]any{"run_id": runID, "run_attempt": attempt, "queued": true})
 }
 
 func (h *Handler) revoke(ctx context.Context, runID string, attempt int64) (int, error) {

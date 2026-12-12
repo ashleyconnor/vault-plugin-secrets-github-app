@@ -47,7 +47,7 @@ Two independent checks protect the GitHub token. The **login role** decides who 
 
 - Vault 1.12 or newer, with a `plugin_directory` in its server config.
 - The `vault` CLI, logged in as an admin (able to manage plugins, mounts, auth methods and policies).
-- Go 1.26 or newer, to build the plugin.
+- Go 1.26 or newer, if you build the plugin yourself.
 - `gh` and `jq`, for looking up IDs.
 
 Examples use the owner `ashleyconnor` (ID `458214`). Replace `<APP_ID>` and other placeholders with your own values.
@@ -68,7 +68,7 @@ gh api users/ashleyconnor --jq .id     # 458214
 
 ## 2. Install the plugin
 
-Download a release binary (see the [README](../README.md#install)), or build it, copy it into the server's `plugin_directory`, then register and enable it:
+Put the plugin in the server's `plugin_directory`: a release binary (see the [README](../README.md#install)), or build one. Then register and enable it:
 
 ```bash
 make build VERSION=v0.1.0
@@ -236,5 +236,5 @@ In [ADVANCED.md](ADVANCED.md):
 - [Use cases](ADVANCED.md#use-cases): private Go modules, a release bot, cross-repo pull requests, PR comments, deploys from `main`, one token per step, a kill switch.
 - [Revoke tokens early](ADVANCED.md#revoke-tokens-early) and [the webhook relay](ADVANCED.md#run-the-webhook-relay-backstop) for jobs that die before their revoke step.
 - [One login role per trust level](ADVANCED.md#tighter-scoping-one-login-role-per-trust-level) for roles that write.
-- [Plugin configuration](ADVANCED.md#plugin-configuration): issuer allowlist, GitHub Enterprise Server, plugin upgrades, all role fields.
+- [Plugin configuration](ADVANCED.md#plugin-configuration): issuer allowlist, GitHub Enterprise Server, all role fields. [Install and upgrade](ADVANCED.md#install-and-upgrade) covers plugin upgrades.
 - [Troubleshooting](ADVANCED.md#troubleshooting).
