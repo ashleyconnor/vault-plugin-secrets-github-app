@@ -1,0 +1,26 @@
+# Local dev Vault with the ghapp plugin. Use it through `make dev-up` (see dev/vault-dev.sh),
+# which builds the Linux plugin binary into bin/linux/ first and then configures Vault.
+# Dev mode: in-memory storage, root token "root". Not for anything but local testing.
+name: ghapp-dev
+services:
+  vault:
+    image: ${VAULT_IMAGE:-hashicorp/vault:1.21}
+    command:
+      - server
+      - -dev
+      - -dev-root-token-id=root
+      - -dev-listen-address=0.0.0.0:8200
+      - -dev-plugin-dir=/vault/plugins
+    environment:
+      SKIP_SETCAP: "true"
+      VAULT_ADDR: http://127.0.0.1:8200
+      VAULT_TOKEN: root
+    ports:
+      - "127.0.0.1:${VAULT_PORT:-8200}:8200"
+    volumes:
+      - ../bin/linux:/vault/plugins:ro
+    healthcheck:
+      test: ["CMD", "vault", "status"]
+      interval: 2s
+      timeout: 2s
+      retries: 30

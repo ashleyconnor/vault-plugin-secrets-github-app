@@ -1,17 +1,17 @@
 #!/usr/bin/env bash
 # Checks that a revoked GitHub App installation token is rejected on REST, GraphQL and Git-over-HTTPS.
-# Usage: ./test-revoke-surfaces.sh   (needs APP_ID, INSTALL_ID, PEM [base64-encoded key] in the environment)
+# Usage: ./test-revoke-surfaces.sh   (needs GITHUB_APP_ID, GITHUB_APP_INSTALLATION_ID, GITHUB_APP_PRIVATE_KEY_BASE64 in the environment)
 # The token is never printed. The key is decoded to a mode-600 temp file that is removed on exit.
 set -euo pipefail
-: "${APP_ID:?APP_ID not set}"; : "${INSTALL_ID:?INSTALL_ID not set}"; : "${PEM:?PEM not set}"
+: "${GITHUB_APP_ID:?GITHUB_APP_ID not set}"; : "${GITHUB_APP_INSTALLATION_ID:?GITHUB_APP_INSTALLATION_ID not set}"; : "${GITHUB_APP_PRIVATE_KEY_BASE64:?GITHUB_APP_PRIVATE_KEY_BASE64 not set}"
 KEY=$(mktemp); chmod 600 "$KEY"; trap 'rm -f "$KEY"' EXIT
-printf '%s' "$PEM" | base64 -d > "$KEY" 2>/dev/null || printf '%s' "$PEM" | base64 -D > "$KEY"
-head -1 "$KEY" | grep -q 'BEGIN .*PRIVATE KEY' || { echo "PEM did not decode to a PEM private key"; exit 1; }
+printf '%s' "$GITHUB_APP_PRIVATE_KEY_BASE64" | base64 -d > "$KEY" 2>/dev/null || printf '%s' "$GITHUB_APP_PRIVATE_KEY_BASE64" | base64 -D > "$KEY"
+head -1 "$KEY" | grep -q 'BEGIN .*PRIVATE KEY' || { echo "GITHUB_APP_PRIVATE_KEY_BASE64 did not decode to a PEM private key"; exit 1; }
 
 b64() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 now=$(date +%s)
 hdr=$(printf '{"alg":"RS256","typ":"JWT"}' | b64)
-pld=$(printf '{"iat":%d,"exp":%d,"iss":"%s"}' $((now-30)) $((now+300)) "$APP_ID" | b64)
+pld=$(printf '{"iat":%d,"exp":%d,"iss":"%s"}' $((now-30)) $((now+300)) "$GITHUB_APP_ID" | b64)
 sig=$(printf '%s.%s' "$hdr" "$pld" | openssl dgst -sha256 -sign "$KEY" -binary | b64)
 JWT="$hdr.$pld.$sig"
 API=https://api.github.com
@@ -20,7 +20,7 @@ H=(-H "Accept: application/vnd.github+json" -H "X-GitHub-Api-Version: 2022-11-28
 # Mint with the installation's full granted permissions (no narrowing)
 resp=""; for try in 1 2 3; do
   resp=$(curl -sS --max-time 20 -X POST "${H[@]}" -H "Authorization: Bearer $JWT" \
-        "$API/app/installations/$INSTALL_ID/access_tokens" \
+        "$API/app/installations/$GITHUB_APP_INSTALLATION_ID/access_tokens" \
         -d '{}' 2>&1) && break
   echo "mint attempt $try failed: $resp"; sleep 2
 done

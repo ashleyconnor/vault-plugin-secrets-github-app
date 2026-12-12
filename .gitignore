@@ -1,5 +1,6 @@
-/vault-plugin-secrets-ghapp
+/vault-plugin-secrets-github-app
 /bin/
 *.pem
 .envrc
 .direnv/
+/ghapp-webhook-relay

@@ -42,4 +42,6 @@ Partly. martinbaillie's plugin [1] is the closest: roles ("permission sets"), le
 - The "custody gap" for the key was overstated (see above).
 
 ## 5. What was built
-A compiling, tested Go scaffold in this repo: config with write-only key and fingerprint, verified key rotation, role CRUD with validation, token minting with fixed scope, non-renewable leases capped at 1 hour, and lease revocation calling `DELETE /installation/token`. See `DESIGN.md` for what is and is not done.
+A compiling, tested Go scaffold in this repo: config with write-only key and fingerprint, verified key rotation, role CRUD with validation, token minting with fixed scope, non-renewable leases capped at 1 hour, and lease revocation calling `DELETE /installation/token`.
+
+Then (same day) the v1 features: caller-scoped roles, immutable-ID and subject bindings, the trusted-issuer allowlist with audit mode, per-role usage stats with a stale-role report, the run index with run-level revoke, and a `workflow_run` webhook relay. The integration tests settled open questions 1 and 2: Vault prefixes a JWT-auth `DisplayName` with the auth mount path, and an external plugin cannot read a raw request body, so the webhook receiver runs outside Vault. See `DESIGN.md` for what is and is not done.

@@ -1,4 +1,4 @@
-// Command vault-plugin-secrets-ghapp is a Vault secrets engine that mints
+// Command vault-plugin-secrets-github-app is a Vault secrets engine that mints
 // short-lived, narrowly scoped GitHub App installation tokens and revokes them
 // early when the Vault lease is revoked.
 package main
@@ -9,6 +9,8 @@ import (
 	"github.com/hashicorp/go-hclog"
 	"github.com/hashicorp/vault/api"
 	"github.com/hashicorp/vault/sdk/plugin"
+
+	"github.com/ashleyconnor/vault-plugin-secrets-github-app/internal/backend"
 )
 
 func main() {
@@ -19,7 +21,7 @@ func main() {
 	}
 
 	err := plugin.ServeMultiplex(&plugin.ServeOpts{
-		BackendFactoryFunc: Factory,
+		BackendFactoryFunc: backend.Factory,
 		TLSProviderFunc:    api.VaultPluginTLSProvider(meta.GetTLSConfig()),
 	})
 	if err != nil {
