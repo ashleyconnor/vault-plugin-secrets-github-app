@@ -10,6 +10,8 @@ so every release needs a `## [x.y.z] - YYYY-MM-DD` section here first.
 
 ## [Unreleased]
 
+## [0.0.1] - 2026-12-12
+
 ### Added
 - Secrets engine that mints GitHub App installation tokens, scoped by role to fixed repositories and permissions, with non-renewable leases capped at one hour.
 - Early revocation: revoking a lease or its Vault token deletes the token at GitHub (`DELETE /installation/token`).
@@ -25,4 +27,5 @@ so every release needs a `## [x.y.z] - YYYY-MM-DD` section here first.
 ### Security
 - Require Go 1.26.12 and update golang.org/x/net (v0.65.0), go-jose (v4.1.9) and OpenTelemetry (v1.48.0), clearing the vulnerabilities govulncheck reported as reachable.
 
-[Unreleased]: https://github.com/ashleyconnor/vault-plugin-secrets-github-app/commits/main
+[Unreleased]: https://github.com/ashleyconnor/vault-plugin-secrets-github-app/compare/v0.0.1...HEAD
+[0.0.1]: https://github.com/ashleyconnor/vault-plugin-secrets-github-app/releases/tag/v0.0.1
