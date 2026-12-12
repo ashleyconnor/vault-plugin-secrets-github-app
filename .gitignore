@@ -4,3 +4,4 @@
 .envrc
 .direnv/
 /github-app-webhook-relay
+/dist/

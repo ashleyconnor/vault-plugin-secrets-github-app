@@ -1,0 +1,25 @@
+# Changelog
+
+All notable changes to this project are documented here. The format follows
+[Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the project uses
+[Semantic Versioning](https://semver.org/spec/v2.0.0.html). Before 1.0.0, a minor
+version may contain breaking changes.
+
+The release workflow publishes the section whose heading matches the pushed tag,
+so every release needs a `## [x.y.z] - YYYY-MM-DD` section here first.
+
+## [Unreleased]
+
+### Added
+- Secrets engine that mints GitHub App installation tokens, scoped by role to fixed repositories and permissions, with non-renewable leases capped at one hour.
+- Early revocation: revoking a lease or its Vault token deletes the token at GitHub (`DELETE /installation/token`).
+- Write-only App key config with fingerprint, and `config/rotate`, which checks a new key against GitHub before promoting it.
+- Caller-scoped roles for GitHub Actions OIDC via Vault's JWT auth: immutable-ID and subject bindings, and a trusted-issuer allowlist with audit mode.
+- Role writes check the installation's permissions with `GET /app/installations/{id}`.
+- Per-role usage stats and a stale-role report.
+- Run index with run-level revoke, and `github-app-webhook-relay`, which revokes a finished run's tokens on the `workflow_run` webhook after checking its HMAC signature.
+- Release builds report their version to Vault and in the GitHub User-Agent.
+- Integration tests in a real Vault container against a fake GitHub API.
+- GitHub Actions CI (fmt, vet, tidy, govulncheck, unit and integration tests on Vault 1.19 to 1.21) and a tag-driven release workflow.
+
+[Unreleased]: https://github.com/ashleyconnor/vault-plugin-secrets-github-app/commits/main
