@@ -11,8 +11,12 @@ so every release needs a `## [x.y.z] - YYYY-MM-DD` section here first.
 ## [Unreleased]
 
 ### Added
+- Several App private keys for zero-downtime rotation: `config/keys` adds, lists, promotes and removes keys by `key_id`. The primary signs App JWTs; if GitHub answers 401, the other keys are tried in order.
 - `github-app-webhook-relay-lambda`: the webhook relay for AWS Lambda, as a receiver function that queues completed runs on SQS and a worker function that revokes them (`make lambda`).
 - Terraform examples for the webhook relay in `examples/terraform`: AWS Lambda with SQS, and ECS Fargate. Each sets up the GitHub webhook and a Vault AWS auth role with a revoke-only policy.
+
+### Changed
+- `config/rotate` keeps the old key as a fallback until you delete it with `config/keys/<key_id>`. Writing `private_key` to `config` still replaces every key.
 
 ## [0.0.1] - 2026-12-12
 

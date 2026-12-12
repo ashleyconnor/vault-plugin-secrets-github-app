@@ -169,7 +169,11 @@ func (b *backend) checkInstallationGrants(ctx context.Context, s logical.Storage
 		resp.AddWarning("the mount is not configured yet, so permissions were not checked against the installation")
 		return resp, nil
 	}
-	granted, err := b.gh.InstallationPermissions(ctx, cfg.app(), r.InstallationID)
+	var granted map[string]string
+	err = b.withApp(cfg, func(app github.App) (err error) {
+		granted, err = b.gh.InstallationPermissions(ctx, app, r.InstallationID)
+		return err
+	})
 	switch {
 	case errors.Is(err, github.ErrInstallationNotFound):
 		return logical.ErrorResponse("installation_id %d: the GitHub App has no such installation", r.InstallationID), nil
@@ -192,7 +196,11 @@ func (b *backend) checkInstallationRepos(ctx context.Context, cfg *config, r *ro
 	if len(r.RepositoryIDs) == 0 {
 		return nil, nil
 	}
-	repos, err := b.gh.InstallationRepositories(ctx, cfg.app(), r.InstallationID)
+	var repos []github.Repository
+	err := b.withApp(cfg, func(app github.App) (err error) {
+		repos, err = b.gh.InstallationRepositories(ctx, app, r.InstallationID)
+		return err
+	})
 	if err != nil {
 		b.Logger().Warn("could not check role repositories against the installation", "installation_id", r.InstallationID, "error", err)
 		resp := &logical.Response{}

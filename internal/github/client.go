@@ -170,7 +170,7 @@ func (c *httpClient) MintToken(ctx context.Context, app App, r MintRequest) (*In
 		return nil, err
 	}
 	if status != http.StatusCreated {
-		return nil, fmt.Errorf("github mint failed: HTTP %d: %s", status, errMessage(out))
+		return nil, jwtStatusError(status, fmt.Errorf("github mint failed: HTTP %d: %s", status, errMessage(out)))
 	}
 	var parsed struct {
 		Token       string            `json:"token"`
@@ -206,7 +206,7 @@ func (c *httpClient) VerifyKey(ctx context.Context, app App) error {
 		return err
 	}
 	if status != http.StatusOK {
-		return fmt.Errorf("github rejected the key: HTTP %d: %s", status, errMessage(out))
+		return jwtStatusError(status, fmt.Errorf("github rejected the key: HTTP %d: %s", status, errMessage(out)))
 	}
 	return nil
 }
@@ -226,7 +226,7 @@ func (c *httpClient) InstallationPermissions(ctx context.Context, app App, insta
 	case http.StatusNotFound:
 		return nil, fmt.Errorf("%w: installation %d", ErrInstallationNotFound, installationID)
 	default:
-		return nil, fmt.Errorf("github installation lookup failed: HTTP %d: %s", status, errMessage(out))
+		return nil, jwtStatusError(status, fmt.Errorf("github installation lookup failed: HTTP %d: %s", status, errMessage(out)))
 	}
 	var parsed struct {
 		Permissions map[string]string `json:"permissions"`
@@ -286,6 +286,23 @@ func UnknownRepositoryIDs(repos []Repository, ids []int64) []int64 {
 		}
 	}
 	return bad
+}
+
+// ErrAppJWTRejected matches an error from a call GitHub answered 401 because it
+// did not accept the App JWT, for example because it was signed with a key
+// that has been deleted from the App.
+var ErrAppJWTRejected = errors.New("GitHub rejected the App JWT")
+
+type appJWTError struct{ error }
+
+func (appJWTError) Is(target error) bool { return target == ErrAppJWTRejected }
+
+// jwtStatusError builds the error for a failed JWT-authenticated call.
+func jwtStatusError(status int, err error) error {
+	if status == http.StatusUnauthorized {
+		return appJWTError{err}
+	}
+	return err
 }
 
 // ErrInstallationNotFound means the App has no installation with that ID.

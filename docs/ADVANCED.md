@@ -947,12 +947,13 @@ Key                        Value
 app_id                     <APP_ID>
 base_url                   n/a
 issuer_mode                enforce
+key_ids                    [fc3e81c5a41fd93e]
 private_key_fingerprint    /D6BxpB/TZ4hNQ+Lros9FfRV42ebKkwxRnMfcS8EKxM=
 trusted_auth_mounts        [auth_jwt_5c9e01d2]
 trusted_issuers            []
 ```
 
-The private key is write-only. Rotate it with `github-app/config/rotate` (see [Operate it](#operate-it)).
+The private keys are write-only. `private_key_fingerprint` is the primary key's, as GitHub shows it in the App settings. Writing `private_key` to `config` replaces every key; [key rotation](#key-rotation) adds and removes keys one at a time.
 
 ### Trusted auth mounts
 
@@ -1076,13 +1077,36 @@ vault plugin reload -plugin=vault-plugin-secrets-github-app
 ## Operate it
 
 - **Role usage**: `vault read github-app/report/roles` shows each role's issue count, last use and last error, and lists stale and failing roles. Change the stale threshold with `stale_after`.
-- **Key rotation**: generate a new key in the App settings, then `vault write github-app/config/rotate private_key=@new.pem`, then delete the old key at GitHub.
+- **Key rotation**: see [below](#key-rotation).
 - **Audit tracing**: to make `token_sha256` searchable in Vault's audit log, exempt it from HMAC:
   ```bash
   vault secrets tune -audit-non-hmac-response-keys=token_sha256 github-app
   ```
   Match it against `hashed_token` in GitHub's audit log.
 - **GitHub traffic**: requests carry `User-Agent: vault-plugin-secrets-github-app/<version>`.
+
+### Key rotation
+
+The plugin holds up to 25 App keys, as GitHub does. The first is the primary and signs every App JWT. If GitHub answers 401 to it, the plugin tries the others in order and logs a warning naming the key that worked. So a key deleted at GitHub before it is removed from Vault costs one extra request, not an outage.
+
+```bash
+# 1. Generate a new key in the App settings, then make it primary. GitHub must accept it.
+vault write github-app/config/rotate private_key=@new.pem
+# 2. Delete the old key in the App settings, then here.
+vault list github-app/config/keys
+vault delete github-app/config/keys/<old key_id>
+```
+
+Other operations:
+
+| Command | Does |
+| --- | --- |
+| `vault read github-app/config/keys` | Each key's `key_id`, `fingerprint` (as GitHub shows it) and whether it is primary. |
+| `vault write github-app/config/keys private_key=@k.pem` | Adds a key GitHub accepts, last. `primary=true` adds it first. |
+| `vault write -f github-app/config/keys/<key_id>/promote` | Makes a key the primary. |
+| `vault delete github-app/config/keys/<key_id>` | Removes a key. The last key can't be removed. |
+
+Reads never return key material. A build older than this one reads only the primary key, so a downgrade keeps working without the fallback.
 
 ## Troubleshooting
 

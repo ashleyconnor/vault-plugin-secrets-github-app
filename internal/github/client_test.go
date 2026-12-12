@@ -268,3 +268,28 @@ func TestValidateBaseURL(t *testing.T) {
 		t.Errorf("http with allowInsecure should pass: %v", err)
 	}
 }
+
+func TestHTTPClientMarksRejectedJWT(t *testing.T) {
+	status := http.StatusUnauthorized
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		w.WriteHeader(status)
+		_, _ = w.Write([]byte(`{"message":"A JSON web token could not be decoded"}`))
+	}))
+	defer srv.Close()
+	app := App{ID: 1, PrivateKeyPEM: newKeyPEM(t), BaseURL: srv.URL}
+	req := MintRequest{InstallationID: 1, RepositoryIDs: []int64{1}, Permissions: map[string]string{"contents": "read"}}
+	c := NewHTTPClient()
+	if _, err := c.MintToken(context.Background(), app, req); !errors.Is(err, ErrAppJWTRejected) || !strings.Contains(err.Error(), "HTTP 401") {
+		t.Fatalf("mint 401: %v", err)
+	}
+	if err := c.VerifyKey(context.Background(), app); !errors.Is(err, ErrAppJWTRejected) {
+		t.Fatalf("verify 401: %v", err)
+	}
+	if _, err := c.InstallationPermissions(context.Background(), app, 1); !errors.Is(err, ErrAppJWTRejected) {
+		t.Fatalf("installation 401: %v", err)
+	}
+	status = http.StatusForbidden
+	if _, err := c.MintToken(context.Background(), app, req); err == nil || errors.Is(err, ErrAppJWTRejected) {
+		t.Fatalf("a 403 is not a rejected JWT: %v", err)
+	}
+}

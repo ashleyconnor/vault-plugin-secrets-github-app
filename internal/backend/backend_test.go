@@ -37,6 +37,17 @@ type fakeGH struct {
 	// onMint runs inside MintToken, without the lock, before the token is
 	// returned: tests use it to change state mid-request.
 	onMint func()
+	// accept, when set, lists the only App keys (PEM) GitHub accepts; others
+	// get ErrAppJWTRejected. mintKeys records the key each mint was signed with.
+	accept   map[string]bool
+	mintKeys []string
+}
+
+func (f *fakeGH) rejects(app github.App) error {
+	if f.accept != nil && !f.accept[app.PrivateKeyPEM] {
+		return fmt.Errorf("github mint failed: HTTP 401: A JSON web token could not be decoded: %w", github.ErrAppJWTRejected)
+	}
+	return nil
 }
 
 var defaultRepos = []github.Repository{
@@ -46,9 +57,12 @@ var defaultRepos = []github.Repository{
 	{ID: 3000, Name: "deploy-target", FullName: "fake-org/deploy-target"},
 }
 
-func (f *fakeGH) InstallationRepositories(_ context.Context, _ github.App, id int64) ([]github.Repository, error) {
+func (f *fakeGH) InstallationRepositories(_ context.Context, app github.App, id int64) ([]github.Repository, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := f.rejects(app); err != nil {
+		return nil, err
+	}
 	if f.reposErr != nil {
 		return nil, f.reposErr
 	}
@@ -63,9 +77,12 @@ var defaultGrants = map[string]string{
 	"deployments": "write", "metadata": "read",
 }
 
-func (f *fakeGH) InstallationPermissions(_ context.Context, _ github.App, id int64) (map[string]string, error) {
+func (f *fakeGH) InstallationPermissions(_ context.Context, app github.App, id int64) (map[string]string, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if err := f.rejects(app); err != nil {
+		return nil, err
+	}
 	if f.instErr != nil {
 		return nil, f.instErr
 	}
@@ -75,13 +92,17 @@ func (f *fakeGH) InstallationPermissions(_ context.Context, _ github.App, id int
 	return defaultGrants, nil
 }
 
-func (f *fakeGH) MintToken(_ context.Context, _ github.App, r github.MintRequest) (*github.InstallationToken, error) {
+func (f *fakeGH) MintToken(_ context.Context, app github.App, r github.MintRequest) (*github.InstallationToken, error) {
 	f.mu.Lock()
 	defer f.mu.Unlock()
 	if f.mintErr != nil {
 		return nil, f.mintErr
 	}
+	if err := f.rejects(app); err != nil {
+		return nil, err
+	}
 	f.minted = append(f.minted, r)
+	f.mintKeys = append(f.mintKeys, app.PrivateKeyPEM)
 	f.n++
 	tok := &github.InstallationToken{Token: fmt.Sprintf("ghs_fake%d", f.n), ExpiresAt: time.Now().Add(time.Hour), Permissions: r.Permissions}
 	if hook := f.onMint; hook != nil {
@@ -100,7 +121,14 @@ func (f *fakeGH) RevokeToken(_ context.Context, _, token string) error {
 	f.revoked = append(f.revoked, token)
 	return nil
 }
-func (f *fakeGH) VerifyKey(context.Context, github.App) error { return f.verifyErr }
+func (f *fakeGH) VerifyKey(_ context.Context, app github.App) error {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if f.verifyErr != nil {
+		return f.verifyErr
+	}
+	return f.rejects(app)
+}
 
 func newKeyPEM(t *testing.T) string {
 	t.Helper()

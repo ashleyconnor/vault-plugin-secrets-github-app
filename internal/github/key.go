@@ -5,6 +5,7 @@ import (
 	"crypto/sha256"
 	"crypto/x509"
 	"encoding/base64"
+	"encoding/hex"
 
 	"github.com/golang-jwt/jwt/v5"
 )
@@ -20,11 +21,32 @@ func KeyFingerprint(privateKeyPEM string) (string, error) {
 	return publicFingerprint(&key.PublicKey)
 }
 
-func publicFingerprint(pub *rsa.PublicKey) (string, error) {
-	der, err := x509.MarshalPKIXPublicKey(pub)
+// KeyID is a short, path-safe name for a key: the first 16 hex digits of the
+// same digest KeyFingerprint encodes.
+func KeyID(privateKeyPEM string) (string, error) {
+	key, err := jwt.ParseRSAPrivateKeyFromPEM([]byte(privateKeyPEM))
 	if err != nil {
 		return "", err
 	}
-	sum := sha256.Sum256(der)
+	sum, err := publicDigest(&key.PublicKey)
+	if err != nil {
+		return "", err
+	}
+	return hex.EncodeToString(sum[:8]), nil
+}
+
+func publicFingerprint(pub *rsa.PublicKey) (string, error) {
+	sum, err := publicDigest(pub)
+	if err != nil {
+		return "", err
+	}
 	return base64.StdEncoding.EncodeToString(sum[:]), nil
+}
+
+func publicDigest(pub *rsa.PublicKey) ([sha256.Size]byte, error) {
+	der, err := x509.MarshalPKIXPublicKey(pub)
+	if err != nil {
+		return [sha256.Size]byte{}, err
+	}
+	return sha256.Sum256(der), nil
 }
