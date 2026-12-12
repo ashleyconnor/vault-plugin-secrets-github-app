@@ -189,3 +189,47 @@ func TestRelayLimits(t *testing.T) {
 		t.Fatalf("first delivery: HTTP %d", code)
 	}
 }
+
+type fakeQueue struct {
+	mu    sync.Mutex
+	runs  []revokeCall
+	fails bool
+}
+
+func (q *fakeQueue) QueueRun(_ context.Context, runID string, attempt int64, _ string) error {
+	q.mu.Lock()
+	defer q.mu.Unlock()
+	if q.fails {
+		return errors.New("queue down")
+	}
+	q.runs = append(q.runs, revokeCall{runID, attempt})
+	return nil
+}
+
+func TestRelayQueue(t *testing.T) {
+	rev := &fakeRevoker{}
+	q := &fakeQueue{fails: true}
+	h := &Handler{Secret: []byte("s3cret"), Revoker: rev, Queue: q}
+	completed := []byte(`{"action":"completed","workflow_run":{"id":4242,"run_attempt":2}}`)
+
+	if rec := deliver(h, "wrong", "workflow_run", completed); rec.Code != http.StatusForbidden {
+		t.Fatalf("bad signature: HTTP %d, want 403", rec.Code)
+	}
+	// A failed queue is answered 502 and not retried here, so GitHub shows it.
+	if rec := deliverID(h, "s3cret", "workflow_run", "d1", completed); rec.Code != http.StatusBadGateway {
+		t.Fatalf("queue down: HTTP %d %s, want 502", rec.Code, rec.Body)
+	}
+	h.Wait()
+	q.fails = false
+	// The failed delivery was not remembered, so a redelivery is queued.
+	rec := deliverID(h, "s3cret", "workflow_run", "d1", completed)
+	if rec.Code != http.StatusAccepted || len(q.runs) != 1 || q.runs[0] != (revokeCall{"4242", 2}) {
+		t.Fatalf("queued: HTTP %d %s runs=%v", rec.Code, rec.Body, q.runs)
+	}
+	if rec := deliverID(h, "s3cret", "workflow_run", "d1", completed); rec.Code != http.StatusOK || len(q.runs) != 1 {
+		t.Fatalf("duplicate: HTTP %d runs=%v", rec.Code, q.runs)
+	}
+	if rev.count() != 0 {
+		t.Fatal("with a Queue the handler must not revoke itself")
+	}
+}

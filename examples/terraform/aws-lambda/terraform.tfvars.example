@@ -1,0 +1,7 @@
+aws_region = "eu-west-2"
+
+vault_addr                       = "https://vault.example.com:8200"
+vault_iam_server_id_header_value = "vault.example.com"
+
+github_owner = "example-org"
+# github_repositories = ["service-a", "service-b"]  # per-repository webhooks instead of one org webhook

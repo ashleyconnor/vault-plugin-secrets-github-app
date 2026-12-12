@@ -1,0 +1,13 @@
+aws_region         = "eu-west-2"
+vpc_id             = "vpc-0123456789abcdef0"
+public_subnet_ids  = ["subnet-0aaaaaaaaaaaaaaaa", "subnet-0bbbbbbbbbbbbbbbb"]
+private_subnet_ids = ["subnet-0cccccccccccccccc", "subnet-0dddddddddddddddd"]
+certificate_arn    = "arn:aws:acm:eu-west-2:123456789012:certificate/00000000-0000-0000-0000-000000000000"
+relay_hostname     = "github-relay.example.com"
+route53_zone_id    = "Z0123456789ABCDEFGHIJ"
+
+vault_addr                       = "https://vault.example.com:8200"
+vault_iam_server_id_header_value = "vault.example.com"
+
+github_owner = "example-org"
+# github_repositories = ["service-a", "service-b"]  # per-repository webhooks instead of one org webhook

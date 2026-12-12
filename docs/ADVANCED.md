@@ -664,6 +664,8 @@ GITHUB_WEBHOOK_SECRET=... VAULT_ADDR=https://vault.example.com VAULT_TOKEN=... b
 
 Then point the App's webhook URL at `https://<relay-host>/webhook` and subscribe it to **Workflow run** events (in the App settings from [tutorial step 1](TUTORIAL.md#1-create-a-github-app); set a webhook secret and tick **Active**). The relay itself speaks plain HTTP: put TLS in front of it (a load balancer or reverse proxy).
 
+To deploy it with Terraform, with the GitHub webhook and a Vault auth role instead of a static token, see [`examples/terraform`](../examples/terraform/README.md). It has two versions: AWS Lambda, where a receiver function queues runs on SQS for a worker function to revoke (`cmd/github-app-webhook-relay-lambda`), and ECS Fargate, which runs this server.
+
 ## Tighter scoping: one login role per trust level
 
 The [tutorial](TUTORIAL.md) setup has one login role, and every run that gets in can read the same roles. That's fine for read-mostly roles. When some roles can write (release, deploy), split the login by **how much you trust the run**, and give each level only the policy it needs:

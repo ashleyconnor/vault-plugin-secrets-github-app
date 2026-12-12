@@ -1,4 +1,4 @@
-.PHONY: build dist test integration vet fmt dev-up dev-as-repo dev-down
+.PHONY: build lambda dist test integration vet fmt dev-up dev-as-repo dev-down
 # Release builds set VERSION (e.g. make build VERSION=v0.1.0) so the plugin
 # reports it to Vault; register with the same -version.
 VERSION ?=
@@ -6,6 +6,13 @@ LDFLAGS := -X github.com/ashleyconnor/vault-plugin-secrets-github-app/internal/v
 build:
 	CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o bin/vault-plugin-secrets-github-app ./cmd/vault-plugin-secrets-github-app
 	go build -o bin/github-app-webhook-relay ./cmd/github-app-webhook-relay
+# Lambda relay for examples/terraform/aws-lambda: bin/lambda/bootstrap for the
+# provided.al2023 runtime. LAMBDA_ARCH=amd64 for x86_64 functions.
+LAMBDA_ARCH ?= arm64
+lambda:
+	mkdir -p bin/lambda
+	CGO_ENABLED=0 GOOS=linux GOARCH=$(LAMBDA_ARCH) go build -tags lambda.norpc -trimpath -ldflags "$(LDFLAGS)" \
+		-o bin/lambda/bootstrap ./cmd/github-app-webhook-relay-lambda
 # Release binaries for every platform in PLATFORMS, plus SHA256SUMS, in dist/.
 # Used by .github/workflows/release.yml. Plugin hashes go to `vault plugin register -sha256`.
 PLATFORMS ?= linux/amd64 linux/arm64 darwin/amd64 darwin/arm64
