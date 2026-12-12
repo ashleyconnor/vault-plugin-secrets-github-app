@@ -60,6 +60,7 @@ func newBackend(gh github.Client) *backend {
 		},
 		Paths: framework.PathAppend(
 			b.pathsConfig(),
+			b.pathsKeys(),
 			b.pathsRole(),
 			[]*framework.Path{b.pathToken()},
 			b.pathsRun(),

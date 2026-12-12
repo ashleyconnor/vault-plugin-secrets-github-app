@@ -165,3 +165,29 @@ func TestRotateVerifiesWithGitHub(t *testing.T) {
 	write(t, m+"/roles/ci", map[string]any{"installation_id": 7, "repository_ids": "11", "permissions": "contents=read"})
 	mintedToken(t, read(t, vc, m+"/token/ci"))
 }
+
+// The primary key is one GitHub doesn't hold (as if deleted in the App
+// settings first): mints fall back to the second key until it is promoted.
+func TestMintFallsBackToSecondKey(t *testing.T) {
+	m := mount(t)
+	unknown, _ := rsa.GenerateKey(rand.Reader, 2048)
+	write(t, m+"/config", map[string]any{"private_key": keyPEM(unknown)})
+	write(t, m+"/config/keys", map[string]any{"private_key": keyPEM(appKey)})
+
+	write(t, m+"/roles/ci", map[string]any{"installation_id": 7, "repository_ids": "11", "permissions": "contents=read"})
+	mintedToken(t, read(t, vc, m+"/token/ci"))
+
+	ids, err := vc.Logical().List(m + "/config/keys")
+	if err != nil || ids == nil {
+		t.Fatalf("list keys: %v", err)
+	}
+	keys := ids.Data["keys"].([]any)
+	if len(keys) != 2 {
+		t.Fatalf("keys = %v", keys)
+	}
+	write(t, m+"/config/keys/"+keys[1].(string)+"/promote", nil)
+	if _, err := vc.Logical().Delete(m + "/config/keys/" + keys[0].(string)); err != nil {
+		t.Fatalf("delete the unknown key: %v", err)
+	}
+	mintedToken(t, read(t, vc, m+"/token/ci"))
+}

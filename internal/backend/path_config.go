@@ -19,9 +19,13 @@ const (
 )
 
 type config struct {
-	AppID         int64  `json:"app_id"`
-	PrivateKeyPEM string `json:"private_key"`
-	BaseURL       string `json:"base_url"`
+	AppID int64 `json:"app_id"`
+	// PrivateKeyPEM is the primary key, which signs App JWTs. AdditionalKeys
+	// are tried in order when GitHub rejects it (see withApp). Older builds
+	// read only private_key, so a downgrade keeps working on the primary.
+	PrivateKeyPEM  string   `json:"private_key"`
+	AdditionalKeys []string `json:"additional_private_keys,omitempty"`
+	BaseURL        string   `json:"base_url"`
 	// TrustedIssuers is the mount-level allowlist of OIDC issuers. Empty means
 	// no check. It is applied to every token request before any role is read.
 	TrustedIssuers []string `json:"trusted_issuers,omitempty"`
@@ -70,7 +74,7 @@ func (b *backend) pathsConfig() []*framework.Path {
 				"app_id": {Type: framework.TypeInt, Description: "GitHub App ID."},
 				"private_key": {
 					Type:         framework.TypeString,
-					Description:  "App private key, PEM (PKCS#1 or PKCS#8). Write-only.",
+					Description:  "App private key, PEM (PKCS#1 or PKCS#8). Write-only. Replaces every configured key; use config/keys to add one.",
 					DisplayAttrs: &framework.DisplayAttributes{Sensitive: true},
 				},
 				"base_url": {Type: framework.TypeString, Description: "GitHub API base URL (GHES), https only. Defaults to https://api.github.com. Changing it requires private_key in the same write."},
@@ -102,9 +106,9 @@ func (b *backend) pathsConfig() []*framework.Path {
 			HelpSynopsis: "Configure the GitHub App credentials and issuer allowlist.",
 		},
 		{
-			// GitHub has no API to create or delete App keys, so the operator
-			// generates the new key in the App settings (up to 25 may coexist),
-			// writes it here, and deletes the old key in the UI afterwards.
+			// GitHub has no API to create or delete App keys: the operator
+			// generates the new key in the App settings, rotates here, then
+			// deletes the old key in both places.
 			Pattern: "config/rotate",
 			Fields: map[string]*framework.FieldSchema{
 				"private_key": {Type: framework.TypeString, Description: "New App private key, PEM.", Required: true,
@@ -113,7 +117,7 @@ func (b *backend) pathsConfig() []*framework.Path {
 			Operations: map[logical.Operation]framework.OperationHandler{
 				logical.UpdateOperation: &framework.PathOperation{Callback: b.configRotate},
 			},
-			HelpSynopsis: "Verify a new App private key with GitHub, then promote it.",
+			HelpSynopsis: "Verify a new App private key with GitHub and make it primary, keeping the old key as a fallback.",
 		},
 	}
 }
@@ -131,7 +135,7 @@ func (b *backend) configWrite(ctx context.Context, req *logical.Request, d *fram
 	}
 	_, keyGiven := d.GetOk("private_key")
 	if v, ok := d.GetOk("private_key"); ok {
-		c.PrivateKeyPEM = v.(string)
+		c.setKeys([]string{v.(string)})
 	}
 	if v, ok := d.GetOk("allow_insecure_base_url"); ok {
 		c.AllowInsecureBaseURL = v.(bool)
@@ -200,46 +204,50 @@ func (b *backend) configRead(ctx context.Context, req *logical.Request, _ *frame
 		"base_url":                c.BaseURL,
 		"allow_insecure_base_url": c.AllowInsecureBaseURL,
 		"private_key_fingerprint": fp,
+		"key_ids":                 keyIDs(c),
 		"trusted_issuers":         emptyIfNil(c.TrustedIssuers),
 		"issuer_mode":             c.IssuerMode,
 		"trusted_auth_mounts":     emptyIfNil(c.TrustedAuthMounts),
 	}}, nil
 }
 
+func keyIDs(c *config) []string {
+	var ids []string
+	for _, k := range c.keys() {
+		id, _ := github.KeyID(k)
+		ids = append(ids, id)
+	}
+	return ids
+}
+
 func (b *backend) configDelete(ctx context.Context, req *logical.Request, _ *framework.FieldData) (*logical.Response, error) {
 	return nil, req.Storage.Delete(ctx, storageConfig)
 }
 
+// configRotate adds a new key as primary and keeps the old ones, so tokens
+// keep minting whichever order the keys are swapped in at GitHub.
 func (b *backend) configRotate(ctx context.Context, req *logical.Request, d *framework.FieldData) (*logical.Response, error) {
-	c, err := getConfig(ctx, req.Storage)
-	if err != nil {
-		return nil, err
-	}
+	c, resp, err := b.configuredOrError(ctx, req.Storage)
 	if c == nil {
-		return logical.ErrorResponse("not configured: write config first"), nil
+		return resp, err
 	}
 	newKey, _ := d.Get("private_key").(string)
-	newFP, err := github.KeyFingerprint(newKey)
-	if err != nil {
-		return logical.ErrorResponse("private_key is not a valid RSA PEM key: %v", err), nil
-	}
+	oldID, _ := github.KeyID(c.PrivateKeyPEM)
 	oldFP, _ := github.KeyFingerprint(c.PrivateKeyPEM)
-	if newFP == oldFP {
-		return logical.ErrorResponse("new key is identical to the current key"), nil
+	if resp, err := b.addKey(ctx, c, newKey, true); resp != nil || err != nil {
+		return resp, err
 	}
-	candidate := c.app()
-	candidate.PrivateKeyPEM = newKey
-	if err := b.gh.VerifyKey(ctx, candidate); err != nil {
-		return logical.ErrorResponse("GitHub did not accept the new key; nothing changed: %v", err), nil
-	}
-	c.PrivateKeyPEM = newKey
 	if err := putConfig(ctx, req.Storage, c); err != nil {
 		return nil, err
 	}
-	resp := &logical.Response{Data: map[string]interface{}{
+	newID, _ := github.KeyID(newKey)
+	newFP, _ := github.KeyFingerprint(newKey)
+	resp = &logical.Response{Data: map[string]interface{}{
+		"key_id":                           newID,
 		"private_key_fingerprint":          newFP,
+		"previous_key_id":                  oldID,
 		"previous_private_key_fingerprint": oldFP,
 	}}
-	resp.AddWarning(fmt.Sprintf("Promoted. Delete the old key (fingerprint %s) in the GitHub App settings.", oldFP))
+	resp.AddWarning(fmt.Sprintf("Promoted. The old key %s is kept as a fallback: delete it in the GitHub App settings (fingerprint %s), then vault delete <mount>/config/keys/%s.", oldID, oldFP, oldID))
 	return resp, nil
 }

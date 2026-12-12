@@ -10,6 +10,8 @@ import (
 
 	"github.com/hashicorp/vault/sdk/framework"
 	"github.com/hashicorp/vault/sdk/logical"
+
+	"github.com/ashleyconnor/vault-plugin-secrets-github-app/internal/github"
 )
 
 func (b *backend) pathToken() *framework.Path {
@@ -106,7 +108,11 @@ func (b *backend) tokenRead(ctx context.Context, req *logical.Request, d *framew
 		}
 	}
 
-	tok, err := b.gh.MintToken(ctx, cfg.app(), mintReq)
+	var tok *github.InstallationToken
+	err = b.withApp(cfg, func(app github.App) (err error) {
+		tok, err = b.gh.MintToken(ctx, app, mintReq)
+		return err
+	})
 	if err != nil {
 		b.recordUse(ctx, req.Storage, roleName, err.Error())
 		return nil, err
