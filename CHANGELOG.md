@@ -22,4 +22,7 @@ so every release needs a `## [x.y.z] - YYYY-MM-DD` section here first.
 - Integration tests in a real Vault container against a fake GitHub API.
 - GitHub Actions CI (fmt, vet, tidy, govulncheck, unit and integration tests on Vault 1.19 to 1.21) and a tag-driven release workflow.
 
+### Security
+- Require Go 1.26.12 and update golang.org/x/net (v0.65.0), go-jose (v4.1.9) and OpenTelemetry (v1.48.0), clearing the vulnerabilities govulncheck reported as reachable.
+
 [Unreleased]: https://github.com/ashleyconnor/vault-plugin-secrets-github-app/commits/main
