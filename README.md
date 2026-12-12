@@ -1,34 +1,60 @@
-# vault-plugin-secrets-ghapp
+# vault-plugin-secrets-github-app
 
 A HashiCorp Vault secrets engine that mints short-lived, narrowly scoped **GitHub App installation tokens** and **revokes them early** when the Vault lease is revoked. Built for GitHub Actions workflows that authenticate with OIDC.
 
-> **Status: scaffold.** Compiles and passes unit tests against a fake GitHub client. Not yet registered in a real Vault, and none of the v1 features in `docs/DESIGN.md` beyond the basics exist yet.
+> **Status: pre-release.** The v1 features in `docs/DESIGN.md` are built and pass unit tests and integration tests in a real Vault container against a fake GitHub API. Not yet run against real GitHub beyond the revocation scripts.
+
+**New here? Start with the [tutorial](docs/TUTORIAL.md)**: create the App, install the plugin, let Actions runs log in, and get a token scoped to the run's own repo. More recipes, early revocation, tighter scoping and troubleshooting are in [docs/ADVANCED.md](docs/ADVANCED.md).
 
 ## Why
-- GitHub installation tokens live a fixed hour [docs/REFERENCES.md #11, #12]. Early revocation shrinks that window.
+- GitHub installation tokens live a fixed hour [docs/REFERENCES.md #11, #12]. The plugin deletes each token at GitHub when its Vault lease or Vault token expires, or sooner on an explicit revoke, so a token lives only as long as the TTLs you set.
 - Revocation was verified to work for the new stateless token format on REST and GraphQL, with a few seconds of lag on Git [E1, E2].
 - Roles fix the repositories and permissions, so a workflow can't ask for more.
 
 ## Layout
-| File | Purpose |
+| Path | Purpose |
 |---|---|
-| `main.go`, `backend.go` | Plugin entry point and backend wiring |
-| `path_config.go` | App credentials, fingerprint, key rotation |
-| `path_role.go` | Roles and validation |
-| `path_token.go` | Minting, lease, revocation |
-| `github.go` | GitHub client (JWT signing, mint, revoke, key check) behind an interface |
+| `cmd/vault-plugin-secrets-github-app/` | Plugin entry point |
+| `cmd/ghapp-webhook-relay/` | `workflow_run` webhook receiver that revokes a finished run's tokens |
+| `internal/backend/` | The secrets engine: `path_config.go` (credentials, rotation, issuer allowlist), `path_role.go` and `role.go` (roles, caller bindings), `path_token.go` (mint, lease, revoke), `path_runs.go` (run index), `path_report.go` (role usage), `caller.go` (GitHub identity from the Vault entity) |
+| `internal/github/` | GitHub client (JWT signing, mint, revoke, key check) behind an interface; key fingerprints; webhook signatures |
+| `internal/webhookrelay/` | The relay's HTTP handler |
+| `internal/fakegithub/` | Stateful fake of the GitHub API (mint, revoke, `GET /app`), used by the integration tests |
+| `integration/` | Tests that run the plugin in a Vault container (build tag `integration`) |
 | `scripts/revocation/` | The scripts used to verify early revocation against a real App |
-| `docs/` | `SUMMARY.md`, `PRIOR-ART.md`, `DESIGN.md`, `REFERENCES.md` |
+| `docs/` | `TUTORIAL.md`, `ADVANCED.md`, `SUMMARY.md`, `PRIOR-ART.md`, `DESIGN.md`, `REFERENCES.md` |
 
 ## Develop
 ```bash
 make test    # go test -race
-make build   # bin/vault-plugin-secrets-ghapp
+make build   # bin/vault-plugin-secrets-github-app, bin/ghapp-webhook-relay
+make integration   # needs Docker
 ```
+
+`make integration` cross-compiles the plugin for Linux, starts `hashicorp/vault` in dev mode with testcontainers, registers the plugin by checksum, and points it at `internal/fakegithub` running in the test process. The fake checks the App JWT the way GitHub does and records every token, so the tests can check that revoking a lease deletes the token. The Actions flow is tested through Vault's real JWT auth, which validates test-signed OIDC tokens with `jwt_validation_pubkeys`, so no OIDC issuer is needed. `VAULT_IMAGE` overrides the image (default `hashicorp/vault:1.21`), and `PLUGIN_GOARCH` overrides the plugin's architecture if it differs from your machine's.
+
+The fake can't show what GitHub itself does. The scripts below check that against a real App.
 Go 1.26 or newer is needed by the Vault SDK; the Go toolchain downloads it automatically.
 
+## Local Vault against your real App
+Put these in `.envrc` (gitignored) and run `direnv allow`:
+
+| Variable | Value |
+|---|---|
+| `GITHUB_APP_ID` | The App ID |
+| `GITHUB_APP_INSTALLATION_ID` | The installation ID |
+| `GITHUB_APP_PRIVATE_KEY_BASE64` | The App's `.pem` key, base64-encoded (`base64 < app.pem`) |
+
+```bash
+make dev-up                          # Vault in Docker at http://127.0.0.1:8200 (root token: root), set up as in the tutorial
+make dev-as-repo REPO=owner/name     # log in as an Actions run of that repo, mint its token, try it on the other repos
+make dev-down
+```
+
+`dev-up` signs Actions-style OIDC tokens with a local key (JWT auth at `jwt-local/`), so no runner is needed. The key goes to Vault on stdin and is never printed. Optional variables and the other commands (`vault`, `token`, `check`, `logs`, `go-deps-check`) are listed at the top of `dev/vault-dev.sh`. `dev/use-cases.sh` runs the use cases in `docs/ADVANCED.md` against your real App and cleans up what it creates.
+
 ## Verify revocation against your own App
-Set `APP_ID`, `INSTALL_ID` and `PEM` (base64-encoded key) in the environment, then:
+With the same three variables set:
 ```bash
 scripts/revocation/test-revoke.sh
 scripts/revocation/test-revoke-surfaces.sh
