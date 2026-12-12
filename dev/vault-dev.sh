@@ -1,16 +1,16 @@
 #!/usr/bin/env bash
-# Local dev Vault with the ghapp plugin, configured with a real GitHub App.
+# Local dev Vault with the github-app plugin, configured with a real GitHub App.
 #
 #   dev/vault-dev.sh up       build the Linux plugin, start Vault, register, enable, configure
 #   dev/vault-dev.sh token    mint an installation token from the "dev" role (prints JSON)
 #   dev/vault-dev.sh check    mint a token, call GitHub with it, revoke it (never prints it)
 #   dev/vault-dev.sh vault …  run the vault CLI inside the container (root token)
 #   dev/vault-dev.sh actions-setup         local JWT auth + one shared role "actions" and policy for all repos
-#                                          (GHAPP_DEV_MODE=per-repo: a repo-<id> role per repo + templated policy)
+#                                          (GITHUB_APP_DEV_MODE=per-repo: a repo-<id> role per repo + templated policy)
 #   dev/vault-dev.sh as-repo owner/name    log in as that repo's Actions run, mint, try the other repos
 #   dev/vault-dev.sh go-deps-check owner/caller github.com/owner/dep
 #                                          as that repo's run, mint a go-deps token and `go get` the private dep
-#                                          (needs GHAPP_GO_DEPS=dep-repo-name when running up/actions-setup)
+#                                          (needs GITHUB_APP_GO_DEPS=dep-repo-name when running up/actions-setup)
 #   dev/vault-dev.sh logs | down
 #
 # Credentials come from the environment (e.g. .envrc via direnv), by name only:
@@ -18,12 +18,12 @@
 #   GITHUB_APP_INSTALLATION_ID     installation ID the roles mint from
 #   GITHUB_APP_PRIVATE_KEY_BASE64  App private key (.pem file), base64-encoded
 # Optional:
-#   GHAPP_DEV_REPO_IDS     comma-separated repository IDs for the dev role (default: all repos)
-#   GHAPP_DEV_PERMISSIONS  e.g. "contents=read,metadata=read" (default: metadata=read)
-#   GHAPP_ACTIONS_REPO     owner/name: also set up JWT auth for GitHub Actions bound to it
-#   GHAPP_DEV_MODE=per-repo  a repo-<id> role per repo + templated policy, instead of the shared role
-#   GHAPP_GO_DEPS          repo name: also create the go-deps role for that private Go module
-#   GHAPP_PROBE_REPOS      extra owner/name repos for go-deps-check to try
+#   GITHUB_APP_DEV_REPO_IDS     comma-separated repository IDs for the dev role (default: all repos)
+#   GITHUB_APP_DEV_PERMISSIONS  e.g. "contents=read,metadata=read" (default: metadata=read)
+#   GITHUB_APP_ACTIONS_REPO     owner/name: also set up JWT auth for GitHub Actions bound to it
+#   GITHUB_APP_DEV_MODE=per-repo  a repo-<id> role per repo + templated policy, instead of the shared role
+#   GITHUB_APP_GO_DEPS          repo name: also create the go-deps role for that private Go module
+#   GITHUB_APP_PROBE_REPOS      extra owner/name repos for go-deps-check to try
 #   VAULT_PORT (8200), VAULT_IMAGE (hashicorp/vault:1.21), PLUGIN_GOARCH (from the daemon)
 #
 # Secrets are passed to Vault on stdin, never on a command line, and never echoed.
@@ -32,7 +32,7 @@ set -euo pipefail
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 COMPOSE=(docker compose -f "$ROOT/dev/docker-compose.yml")
 PLUGIN=vault-plugin-secrets-github-app
-MOUNT=ghapp
+MOUNT=github-app
 ACTIONS_ISSUER=https://token.actions.githubusercontent.com
 
 log() { printf '==> %s\n' "$*" >&2; }
@@ -83,7 +83,7 @@ build() {
   mkdir -p "$ROOT/bin/linux"
   # Each build gets its own semver so Vault registers it as a new version and the
   # mount can be pinned to it (the plugin reports the same value as RunningVersion).
-  VERSION=${GHAPP_VERSION:-v0.0.0-dev.$(date +%s)}
+  VERSION=${GITHUB_APP_VERSION:-v0.0.0-dev.$(date +%s)}
   log "plugin version $VERSION"
   (cd "$ROOT" && GOOS=linux GOARCH=$arch CGO_ENABLED=0 go build \
     -ldflags "-X github.com/ashleyconnor/vault-plugin-secrets-github-app/internal/version.Version=$VERSION" \
@@ -118,7 +118,7 @@ up() {
   log "writing role $MOUNT/roles/dev"
   role_json | v write "$MOUNT/roles/dev" - >/dev/null
 
-  if [ -n "${GHAPP_ACTIONS_REPO:-}" ]; then actions_auth; fi
+  if [ -n "${GITHUB_APP_ACTIONS_REPO:-}" ]; then actions_auth; fi
   actions_setup
 
   cat >&2 <<EOF
@@ -131,7 +131,7 @@ EOF
 }
 
 role_json() {
-  local perms=${GHAPP_DEV_PERMISSIONS:-metadata=read} repos=${GHAPP_DEV_REPO_IDS:-} p first=1
+  local perms=${GITHUB_APP_DEV_PERMISSIONS:-metadata=read} repos=${GITHUB_APP_DEV_REPO_IDS:-} p first=1
   printf '{"installation_id":%s,"ttl":"10m","permissions":{' "$GITHUB_APP_INSTALLATION_ID"
   IFS=, read -ra p <<<"$perms"
   for kv in "${p[@]}"; do
@@ -151,7 +151,7 @@ role_json() {
 # log in if they can reach this Vault (e.g. through a tunnel); locally this
 # mainly shows the auth config the plugin expects.
 actions_auth() {
-  log "configuring JWT auth for GitHub Actions (repository $GHAPP_ACTIONS_REPO)"
+  log "configuring JWT auth for GitHub Actions (repository $GITHUB_APP_ACTIONS_REPO)"
   v auth list -format=json | grep -q '"jwt/"' || v auth enable jwt >/dev/null
   v write auth/jwt/config oidc_discovery_url="$ACTIONS_ISSUER" bound_issuer="$ACTIONS_ISSUER" >/dev/null
   shared_role_and_policy "$(installation_repos | awk '{print $3}' | sort -u | paste -sd, -)"
@@ -160,7 +160,7 @@ actions_auth() {
   "role_type": "jwt",
   "user_claim": "run_id",
   "bound_audiences": ["vault"],
-  "bound_claims": {"repository": "$GHAPP_ACTIONS_REPO"},
+  "bound_claims": {"repository": "$GITHUB_APP_ACTIONS_REPO"},
   "claim_mappings": {"iss": "iss", "sub": "sub", "repository": "repository",
                      "repository_id": "repository_id", "repository_owner_id": "repository_owner_id",
                      "run_id": "run_id", "run_attempt": "run_attempt", "ref": "ref",
@@ -188,10 +188,10 @@ print(",".join(m[p]["accessor"] for p in ("jwt/","jwt-local/") if p in m))')
 # caller_repository=true limits each token to the calling run's own repository,
 # so adding a repo only means installing the App on it.
 SHARED_ROLE=actions
-SHARED_POLICY=ghapp-actions
+SHARED_POLICY=github-app-actions
 shared_role_and_policy() {
   local owners=$1 perms pj
-  perms=${GHAPP_REPO_PERMISSIONS:-metadata=read,issues=write}
+  perms=${GITHUB_APP_REPO_PERMISSIONS:-metadata=read,issues=write}
   pj=$(printf '%s' "$perms" | python3 -c 'import json,sys; print(json.dumps(dict(kv.split("=",1) for kv in sys.stdin.read().split(","))))')
   log "role $MOUNT/roles/$SHARED_ROLE  (caller_repository, owners $owners, $perms)"
   printf '{"installation_id":%s,"caller_repository":true,"bound_repository_owner_ids":[%s],"permissions":%s,"ttl":"10m"}\n' \
@@ -230,7 +230,7 @@ check() {
 # below are accepted here and nowhere else.
 JWT_MOUNT=jwt-local
 JWT_DIR="$ROOT/bin/dev-jwt"   # gitignored with the rest of bin/
-PER_REPO_POLICY=ghapp-per-repo
+PER_REPO_POLICY=github-app-per-repo
 
 b64url() { openssl base64 -A | tr '+/' '-_' | tr -d '='; }
 gh_get() { curl -sS -H "Authorization: Bearer $1" -H "Accept: application/vnd.github+json" "https://api.github.com$2"; }
@@ -272,15 +272,15 @@ actions_setup() {
   repos=$(installation_repos)
   owners=$(printf '%s\n' "$repos" | awk '{print $3}' | sort -u | paste -sd, -)
 
-  # Default: one shared role + plain policy. GHAPP_DEV_MODE=per-repo instead
+  # Default: one shared role + plain policy. GITHUB_APP_DEV_MODE=per-repo instead
   # sets up the advanced layout: a repo-<id> role per repo and a templated policy.
-  if [ "${GHAPP_DEV_MODE:-shared}" = per-repo ]; then
+  if [ "${GITHUB_APP_DEV_MODE:-shared}" = per-repo ]; then
     policy=$PER_REPO_POLICY
     accessor=$(v auth list -format=json | jget "$JWT_MOUNT/|accessor")
     log "policy $PER_REPO_POLICY: $MOUNT/token/repo-{{identity.entity.aliases.$accessor.metadata.repository_id}}"
     printf 'path "%s/token/repo-{{identity.entity.aliases.%s.metadata.repository_id}}" {\n  capabilities = ["read"]\n}\n' \
       "$MOUNT" "$accessor" | v policy write "$PER_REPO_POLICY" - >/dev/null
-    perms=${GHAPP_REPO_PERMISSIONS:-metadata=read,issues=write}
+    perms=${GITHUB_APP_REPO_PERMISSIONS:-metadata=read,issues=write}
     pj=$(printf '%s' "$perms" | python3 -c 'import json,sys; print(json.dumps(dict(kv.split("=",1) for kv in sys.stdin.read().split(","))))')
     while read -r full id owner; do
       [ -n "$full" ] || continue
@@ -291,7 +291,7 @@ actions_setup() {
   else
     policy=$SHARED_POLICY
     shared_role_and_policy "$owners"
-    if [ -n "${GHAPP_GO_DEPS:-}" ]; then go_deps_setup "$owners"; policy="$policy,$GO_DEPS_POLICY"; fi
+    if [ -n "${GITHUB_APP_GO_DEPS:-}" ]; then go_deps_setup "$owners"; policy="$policy,$GO_DEPS_POLICY"; fi
     # Clear anything left from a per-repo run, so the demo shows only this layout.
     for r in $(v list -format=json "$MOUNT/roles" 2>/dev/null | python3 -c 'import json,sys; print(" ".join(k for k in json.load(sys.stdin) if k.startswith("repo-")))'); do
       v delete "$MOUNT/roles/$r" >/dev/null
@@ -329,16 +329,16 @@ actions_jwt() {
 }
 
 # A role for pulling private Go modules: contents=read, pinned to the dependency
-# repos named in GHAPP_GO_DEPS (comma-separated repo names), whoever asks. Any run
+# repos named in GITHUB_APP_GO_DEPS (comma-separated repo names), whoever asks. Any run
 # from the owner may read it, through its own plain policy.
 GO_DEPS_ROLE=go-deps
-GO_DEPS_POLICY=ghapp-go-deps
+GO_DEPS_POLICY=github-app-go-deps
 go_deps_setup() {
   local owners=$1 ids
   # Roles pin repositories by ID: names can be renamed, or deleted and re-created.
-  ids=$(installation_repos | awk -v want=",$GHAPP_GO_DEPS," 'index(want, "," substr($1, index($1, "/") + 1) ",") {print $2}' | paste -sd, -)
-  [ -n "$ids" ] || die "GHAPP_GO_DEPS=$GHAPP_GO_DEPS: none of these repos is in the installation"
-  log "role $MOUNT/roles/$GO_DEPS_ROLE  (repository_ids $ids = $GHAPP_GO_DEPS, contents=read)"
+  ids=$(installation_repos | awk -v want=",$GITHUB_APP_GO_DEPS," 'index(want, "," substr($1, index($1, "/") + 1) ",") {print $2}' | paste -sd, -)
+  [ -n "$ids" ] || die "GITHUB_APP_GO_DEPS=$GITHUB_APP_GO_DEPS: none of these repos is in the installation"
+  log "role $MOUNT/roles/$GO_DEPS_ROLE  (repository_ids $ids = $GITHUB_APP_GO_DEPS, contents=read)"
   python3 -c 'import json,sys; print(json.dumps({"installation_id": int(sys.argv[1]), "repository_ids": [int(i) for i in sys.argv[2].split(",")],
     "bound_repository_owner_ids": [int(o) for o in sys.argv[3].split(",")], "permissions": {"contents": "read"}, "ttl": "10m"}))' \
     "$GITHUB_APP_INSTALLATION_ID" "$ids" "$owners" | v write "$MOUNT/roles/$GO_DEPS_ROLE" - >/dev/null
@@ -374,7 +374,7 @@ go_deps_check() {
     vis=$(gh_get "$tok" "/repos/$f" | jget visibility 2>/dev/null || echo 'hidden')
     if git ls-remote "https://github.com/$f" HEAD </dev/null >/dev/null 2>&1; then res=ok; else res="refused"; fi
     printf '%-36s %-8s %s\n' "$f" "$vis" "$res"
-  done < <(printf '%s\n' "$repos"; for x in ${GHAPP_PROBE_REPOS:-}; do echo "$x - -"; done)
+  done < <(printf '%s\n' "$repos"; for x in ${GITHUB_APP_PROBE_REPOS:-}; do echo "$x - -"; done)
   echo "(Public repos always show ok: git can clone them without a token. Only private repos test the token.)"
   echo
   work=$(mktemp -d)

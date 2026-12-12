@@ -19,8 +19,8 @@ If you know authentication and authorization but not Vault, these are the pieces
 | **JWT auth method**        | Checks the OIDC token GitHub gives each job, and issues a short-lived Vault token in return.  | authentication (the identity provider) |
 | **Login role** (`auth/jwt/role/...`) | Says which GitHub tokens may log in (by claim), and which policies the Vault token gets. | an OIDC client's rules             |
 | **Policy**                 | Says which Vault paths a Vault token may use.                                                  | authorization (ACL)                    |
-| **Secrets engine** (this plugin, at `ghapp/`) | Holds the App's private key and mints GitHub tokens.                        | a token service                        |
-| **Plugin role** (`ghapp/roles/...`) | Says what a minted GitHub token can reach and do.                                     | a scope                                |
+| **Secrets engine** (this plugin, at `github-app/`) | Holds the App's private key and mints GitHub tokens.                        | a token service                        |
+| **Plugin role** (`github-app/roles/...`) | Says what a minted GitHub token can reach and do.                                     | a scope                                |
 | **Lease**                  | Vault's handle on a minted token. When the lease ends or is revoked, the plugin deletes the token at GitHub. | a session                |
 
 A run goes through them in order:
@@ -29,12 +29,12 @@ A run goes through them in order:
 sequenceDiagram
     participant Job as GitHub Actions job
     participant JWT as JWT auth (login role)
-    participant Plugin as ghapp plugin (plugin role)
+    participant Plugin as github-app plugin (plugin role)
     participant GH as GitHub
 
     Job->>JWT: OIDC token
-    JWT-->>Job: Vault token with policy ghapp-actions
-    Job->>Plugin: read ghapp/token/actions
+    JWT-->>Job: Vault token with policy github-app-actions
+    Job->>Plugin: read github-app/token/actions
     Plugin->>GH: mint a token for the run's repo only
     Plugin-->>Job: GitHub token + lease
     Job->>Plugin: revoke at job end (or the lease expires)
@@ -74,7 +74,7 @@ Build it, copy it into the server's `plugin_directory`, then register and enable
 make build VERSION=v0.1.0
 SHA256=$(shasum -a 256 bin/vault-plugin-secrets-github-app | cut -d' ' -f1)
 vault plugin register -sha256="$SHA256" -version=v0.1.0 secret vault-plugin-secrets-github-app
-vault secrets enable -path=ghapp -plugin-version=v0.1.0 vault-plugin-secrets-github-app
+vault secrets enable -path=github-app -plugin-version=v0.1.0 vault-plugin-secrets-github-app
 ```
 
 For a Linux server built on a Mac, and for upgrades, see [Install and upgrade](ADVANCED.md#install-and-upgrade).
@@ -82,10 +82,10 @@ For a Linux server built on a Mac, and for upgrades, see [Install and upgrade](A
 ## 3. Give the plugin the App's key
 
 ```bash
-vault write ghapp/config app_id=<APP_ID> private_key=@app.private-key.pem
+vault write github-app/config app_id=<APP_ID> private_key=@app.private-key.pem
 ```
 
-The key can't be read back. `vault read ghapp/config` shows only its fingerprint, the same one GitHub shows in the App settings. The write warns that `trusted_auth_mounts` is empty; step 4 sets it.
+The key can't be read back. `vault read github-app/config` shows only its fingerprint, the same one GitHub shows in the App settings. The write warns that `trusted_auth_mounts` is empty; step 4 sets it.
 
 ## 4. Let Actions runs log in
 
@@ -116,7 +116,7 @@ vault write auth/jwt/role/actions - <<'EOF'
     "run_id": "run_id", "run_attempt": "run_attempt", "ref": "ref",
     "event_name": "event_name", "environment": "environment"
   },
-  "token_policies": ["ghapp-actions"],
+  "token_policies": ["github-app-actions"],
   "token_ttl": "10m"
 }
 EOF
@@ -132,14 +132,14 @@ GitHub's OIDC token describes the workflow run that asked for it: its repository
 Finally, tell the plugin to trust logins from this mount. It ignores identities from any mount you don't list:
 
 ```bash
-vault write ghapp/config \
+vault write github-app/config \
   trusted_auth_mounts=$(vault auth list -format=json | jq -r '."jwt/".accessor')
 ```
 
 ## 5. Create the plugin role
 
 ```bash
-vault write ghapp/roles/actions - <<'EOF'
+vault write github-app/roles/actions - <<'EOF'
 {
   "installation_id": <INSTALLATION_ID>,
   "caller_repository": true,
@@ -158,8 +158,8 @@ EOF
 ## 6. Allow the login to read the role
 
 ```bash
-vault policy write ghapp-actions - <<'EOF'
-path "ghapp/token/actions" {
+vault policy write github-app-actions - <<'EOF'
+path "github-app/token/actions" {
   capabilities = ["read"]
 }
 EOF
@@ -193,7 +193,7 @@ jobs:
           role: actions
           jwtGithubAudience: vault
           exportToken: true          # VAULT_TOKEN, for the revoke step
-          secrets: ghapp/token/actions token | GH_TOKEN
+          secrets: github-app/token/actions token | GH_TOKEN
 
       - run: gh issue list --repo "$GITHUB_REPOSITORY"
 
@@ -217,7 +217,7 @@ make dev-as-repo REPO=ashleyconnor/instaboxd   # log in as an instaboxd run and 
 ```
 
 ```
-==> read ghapp/token/actions: OK, token scoped to repository_ids 1166020596
+==> read github-app/token/actions: OK, token scoped to repository_ids 1166020596
 
 REPO                                 IN SCOPE   POST empty label
 ashleyconnor/greasemonkey-scripts    no         403

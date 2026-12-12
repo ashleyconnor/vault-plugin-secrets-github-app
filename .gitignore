@@ -3,4 +3,4 @@
 *.pem
 .envrc
 .direnv/
-/ghapp-webhook-relay
+/github-app-webhook-relay

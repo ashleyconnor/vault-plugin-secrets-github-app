@@ -1,12 +1,12 @@
-// Command ghapp-webhook-relay receives GitHub's workflow_run webhook and
-// revokes every token the ghapp secrets engine issued to a run once the run
+// Command github-app-webhook-relay receives GitHub's workflow_run webhook and
+// revokes every token the github-app secrets engine issued to a run once the run
 // completes. See internal/webhookrelay for why this runs outside Vault.
 //
 // Configuration is by environment:
 //
 //	GITHUB_WEBHOOK_SECRET  the App's webhook secret (required)
 //	VAULT_ADDR, VAULT_TOKEN and the other standard VAULT_* variables
-//	GHAPP_MOUNT            secrets engine mount path (default "ghapp")
+//	GITHUB_APP_MOUNT            secrets engine mount path (default "github-app")
 //	LISTEN_ADDR            listen address (default ":8080")
 //
 // The Vault token needs only: path "<mount>/runs/+/revoke" { capabilities = ["update"] }.
@@ -37,7 +37,7 @@ func main() {
 		log.Error("vault client", "error", err)
 		os.Exit(1)
 	}
-	mount := envOr("GHAPP_MOUNT", "ghapp")
+	mount := envOr("GITHUB_APP_MOUNT", "github-app")
 	addr := envOr("LISTEN_ADDR", ":8080")
 
 	mux := http.NewServeMux()

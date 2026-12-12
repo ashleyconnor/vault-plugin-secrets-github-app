@@ -46,7 +46,7 @@ func newActionsAuth(t *testing.T, secrets, prefix string) *actions {
 	t.Helper()
 	key, _ := rsa.GenerateKey(rand.Reader, 2048)
 	ctx := context.Background()
-	authPath := strings.Replace(secrets, "ghapp-", prefix, 1)
+	authPath := strings.Replace(secrets, "github-app-", prefix, 1)
 	if err := vc.Sys().EnableAuthWithOptionsWithContext(ctx, authPath, &vault.EnableAuthOptions{Type: "jwt"}); err != nil {
 		t.Fatal(err)
 	}
