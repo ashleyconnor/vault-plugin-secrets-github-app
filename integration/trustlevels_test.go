@@ -11,7 +11,7 @@ import (
 	vault "github.com/hashicorp/vault/api"
 )
 
-// The tutorial's "one login role per trust level" setup (step 12), exactly as
+// The "one login role per trust level" setup in docs/ADVANCED.md, exactly as
 // written there: three JWT login roles (actions-pr, actions-main,
 // actions-deploy), each with a plain policy for one plugin role, and
 // bound_claims on each plugin role as a second check.

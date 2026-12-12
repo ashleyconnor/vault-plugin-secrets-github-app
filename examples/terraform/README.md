@@ -1,4 +1,4 @@
-x# Terraform examples: webhook relay
+# Terraform examples: webhook relay
 
 `github-app-webhook-relay` revokes a workflow run's tokens when the run completes, as a backstop for jobs that die before their revoke step (see [Run the webhook relay](../../docs/ADVANCED.md#run-the-webhook-relay-backstop)). These examples deploy it with Terraform.
 
@@ -28,7 +28,41 @@ flowchart LR
 
 The **receiver** checks the webhook signature and puts each completed run on a queue. It holds no Vault access. The **worker** reads the queue and revokes the run. HashiCorp's [Vault Lambda extension](https://developer.hashicorp.com/vault/docs/deploy/aws/lambda-extension) logs in with the worker's IAM role and adds the token to its requests, so the worker can only call `github-app/runs/+/revoke`.
 
-A failed revoke stays on the queue. SQS retries it every 2 minutes, 5 times by default, then moves it to the dead-letter queue. If the receiver can't queue a run, it answers GitHub 502, so the delivery shows as failed under **Recent Deliveries** and you can redeliver it by hand.
+A failed revoke stays on the queue. The worker gets it again 2 minutes later (`visibility_timeout_seconds`), up to 5 tries (`max_receive_count`), then SQS moves it to the dead-letter queue. If the receiver can't queue a run, it answers GitHub 502, so the delivery shows as failed under **Recent Deliveries** and you can redeliver it by hand.
+
+```mermaid
+sequenceDiagram
+    participant GH as GitHub
+    participant R as receiver Lambda<br/>(function URL)
+    participant Q as SQS queue
+    participant W as worker Lambda
+    participant X as Vault Lambda extension
+    participant V as Vault github-app plugin
+    participant DLQ as dead-letter queue
+
+    GH->>R: POST /webhook, workflow_run completed
+    Note over R: verify X-Hub-Signature-256 with the<br/>secret read from Secrets Manager at start
+    alt queued
+        R->>Q: SendMessage run_id, run_attempt
+        R-->>GH: 202
+    else SQS error
+        R-->>GH: 502, redeliver by hand
+    end
+    Q->>W: one message per invocation
+    W->>X: write github-app/runs/#lt;run_id#gt;/revoke<br/>on 127.0.0.1:8200, no token
+    Note over X: logged in to Vault with the<br/>worker's IAM role (AWS auth)
+    X->>V: the same request, with the Vault token
+    V->>GH: DELETE /installation/token for each of the run's tokens
+    alt revoked
+        V-->>W: revoked: count
+        Note over Q,W: message deleted
+    else Vault or GitHub failed
+        W-->>Q: report the message as failed
+        Note over Q: visible again after 120 s
+        Q->>W: retried, up to max_receive_count (5) tries
+        Q->>DLQ: after the last failed try
+    end
+```
 
 Both functions run the same binary, `cmd/github-app-webhook-relay-lambda`.
 

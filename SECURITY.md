@@ -19,7 +19,7 @@ Only the latest release gets security fixes while the project is before 1.0.0.
 
 ## Scope
 
-In scope: the plugin, `github-app-webhook-relay`, and the release artifacts.
+In scope: the plugin, the webhook relay (`github-app-webhook-relay` and its Lambda version), and the release artifacts.
 Problems in Vault itself or in GitHub should go to
 [HashiCorp](https://www.hashicorp.com/security) or
 [GitHub](https://bounty.github.com/) respectively.

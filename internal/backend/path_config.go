@@ -187,9 +187,8 @@ func (b *backend) configWrite(ctx context.Context, req *logical.Request, d *fram
 	return nil, nil
 }
 
-// configRead never returns the key. The fingerprint
-// matches the one GitHub shows in the App settings, so operators can confirm
-// which key is loaded.
+// configRead never returns the key. The fingerprint matches the one GitHub
+// shows in the App settings, so operators can confirm which key is loaded.
 func (b *backend) configRead(ctx context.Context, req *logical.Request, _ *framework.FieldData) (*logical.Response, error) {
 	c, err := getConfig(ctx, req.Storage)
 	if err != nil || c == nil {

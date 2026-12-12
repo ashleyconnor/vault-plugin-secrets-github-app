@@ -654,7 +654,7 @@ Run it with:
 | --------------------------- | -------------------------------------------------- |
 | `GITHUB_WEBHOOK_SECRET`     | The App's webhook secret (required).               |
 | `VAULT_ADDR`, `VAULT_TOKEN` | Vault and the relay's revoke-only token.           |
-| `GITHUB_APP_MOUNT`               | Mount path, default `github-app`.                       |
+| `GITHUB_APP_MOUNT`          | Mount path, default `github-app`.                  |
 | `LISTEN_ADDR`               | Default `:8080`. Serves `/webhook` and `/healthz`. |
 
 ```bash
@@ -1047,7 +1047,7 @@ A streamterm run reading the role (token values redacted here):
 
 ## Install and upgrade
 
-`VERSION` is written into the binary, and Vault requires it to match the version you register. To build for a Linux server from a Mac:
+Release binaries carry their version, and Vault requires it to match the version you register. To build your own for a Linux server from a Mac, stamp the version in the same way:
 
 ```bash
 GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build \

@@ -15,10 +15,10 @@ The closest existing project. A Vault secrets engine wrapping a GitHub App; it s
 | Revoke-on-lease-revoke | `prv_key` stored as plain config with no rotation story |
 | Write-only key, `base_url` for GHES, metrics | `skip_inaccessible_repositories` for now (revisit) |
 
-**Open:** decide fork versus rewrite. The scaffold is a rewrite; the license of [1] has not been checked.
+**Decided:** a rewrite, not a fork.
 
 ### boh-dan fork [4] and olksdr/vault-plugin-secrets-github-apps [5]
-Seen only as search results. **Not reviewed.** Action: read both before committing to the rewrite, in case the fork fixed anything useful.
+Seen only as search results. **Not reviewed.** Worth a read in case the fork fixed anything useful.
 
 ### hv4gha [6] and ghait [7]
 Keep the App private key in Vault Transit; Vault signs the App JWT and the library exchanges it for a token. Search results only.

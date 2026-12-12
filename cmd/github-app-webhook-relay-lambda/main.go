@@ -15,9 +15,7 @@
 //	no token is needed.
 //	GITHUB_APP_MOUNT           secrets engine mount path (default "github-app")
 //
-// Build for the provided.al2023 runtime as a file named bootstrap:
-//
-//	GOOS=linux GOARCH=arm64 CGO_ENABLED=0 go build -tags lambda.norpc -o bootstrap ./cmd/github-app-webhook-relay-lambda
+// Build it with make lambda.
 package main
 
 import (
