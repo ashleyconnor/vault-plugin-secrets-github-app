@@ -27,8 +27,21 @@ Problems in Vault itself or in GitHub should go to
 ## Verifying releases
 
 Each release lists `SHA256SUMS` for its binaries. Register the plugin with the
-matching hash (`vault plugin register -sha256=...`). Where the release has build
-provenance, check a binary with:
+matching hash (`vault plugin register -sha256=...`).
+
+Releases made while the repository is public also carry build provenance and a
+keyless [cosign](https://docs.sigstore.dev/) signature of `SHA256SUMS`
+(`SHA256SUMS.sigstore.json`), both tied to the release workflow. Check the
+checksums file, then a binary against it:
+
+```bash
+cosign verify-blob SHA256SUMS --bundle SHA256SUMS.sigstore.json \
+  --certificate-identity-regexp '^https://github.com/ashleyconnor/vault-plugin-secrets-github-app/\.github/workflows/release\.yml@refs/tags/v' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com
+shasum -a 256 --check --ignore-missing SHA256SUMS
+```
+
+Or check a binary's provenance directly:
 
 ```bash
 gh attestation verify vault-plugin-secrets-github-app_vX.Y.Z_linux_amd64 \
