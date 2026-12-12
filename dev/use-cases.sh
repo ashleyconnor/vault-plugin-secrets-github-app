@@ -69,23 +69,23 @@ setup() {
   log "role release: caller_repository, contents=write, push/dispatch on main only"
   printf '{"installation_id":%s,"caller_repository":true,"bound_repository_owner_ids":[%s],"permissions":{"contents":"write"},%s,"ttl":"10m"}' \
     "$GITHUB_APP_INSTALLATION_ID" "$owners" "$trusted" | role release
-  policy ghapp-release release
+  policy github-app-release release
 
   to_id=$(printf '%s\n' "$repos" | awk -v r="${UC_PR_TO:-ashleyconnor/streamterm}" '$1==r{print $2}')
   log "role cross-repo-pr: repository_ids=[$to_id] (${UC_PR_TO:-ashleyconnor/streamterm}), callers bound to repository_id $from_id"
   printf '{"installation_id":%s,"repository_ids":[%s],"bound_repository_ids":[%s],"permissions":{"contents":"write","pull_requests":"write"},%s,"ttl":"10m"}' \
     "$GITHUB_APP_INSTALLATION_ID" "$to_id" "$from_id" "$trusted" | role cross-repo-pr
-  policy ghapp-cross-repo-pr cross-repo-pr
+  policy github-app-cross-repo-pr cross-repo-pr
 
   log "role commenter: caller_repository, issues=write, pull_requests=write"
   printf '{"installation_id":%s,"caller_repository":true,"bound_repository_owner_ids":[%s],"permissions":{"issues":"write","pull_requests":"write"},"ttl":"10m"}' \
     "$GITHUB_APP_INSTALLATION_ID" "$owners" | role commenter
-  policy ghapp-commenter commenter
+  policy github-app-commenter commenter
 
   log "role deploy: caller_repository, contents=read; login role 'deploy' bound to ref refs/heads/main"
   printf '{"installation_id":%s,"caller_repository":true,"bound_repository_owner_ids":[%s],"permissions":{"contents":"read"},"ttl":"10m"}' \
     "$GITHUB_APP_INSTALLATION_ID" "$owners" | role deploy
-  policy ghapp-deploy deploy
+  policy github-app-deploy deploy
 
   # Everyday login role: the shared policies. The deploy policy is only on the
   # 'deploy' login role, which only main-branch push runs can use.
@@ -95,13 +95,13 @@ cm={k:k for k in ["iss","sub","repository","repository_id","repository_owner_id"
 print(json.dumps({"role_type":"jwt","user_claim":"run_id","bound_audiences":["vault"],
   "bound_claims":{"repository_owner_id":sys.argv[1].split(","),"event_name":["push","workflow_dispatch","pull_request","schedule"]},"claim_mappings":cm,
   "token_policies":sys.argv[2].split(","),"token_ttl":"10m"}))' "$owners" \
-    "ghapp-actions,ghapp-go-deps,ghapp-release,ghapp-cross-repo-pr,ghapp-commenter" | v write "auth/$UC_LOGIN/role/actions" - >/dev/null
+    "github-app-actions,github-app-go-deps,github-app-release,github-app-cross-repo-pr,github-app-commenter" | v write "auth/$UC_LOGIN/role/actions" - >/dev/null
   python3 -c '
 import json,sys
 cm={k:k for k in ["iss","sub","repository","repository_id","repository_owner_id","run_id","run_attempt","ref","event_name","environment"]}
 print(json.dumps({"role_type":"jwt","user_claim":"run_id","bound_audiences":["vault"],
   "bound_claims":{"repository_owner_id":sys.argv[1].split(","),"ref":"refs/heads/main","event_name":["push","workflow_dispatch"]},
-  "claim_mappings":cm,"token_policies":["ghapp-deploy"],"token_ttl":"10m"}))' "$owners" | v write "auth/$UC_LOGIN/role/deploy" - >/dev/null
+  "claim_mappings":cm,"token_policies":["github-app-deploy"],"token_ttl":"10m"}))' "$owners" | v write "auth/$UC_LOGIN/role/deploy" - >/dev/null
   log "login roles: $UC_LOGIN/role/actions (everyday), $UC_LOGIN/role/deploy (main only)"
 }
 

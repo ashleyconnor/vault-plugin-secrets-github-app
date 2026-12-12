@@ -1,7 +1,7 @@
-# Local dev Vault with the ghapp plugin. Use it through `make dev-up` (see dev/vault-dev.sh),
+# Local dev Vault with the github-app plugin. Use it through `make dev-up` (see dev/vault-dev.sh),
 # which builds the Linux plugin binary into bin/linux/ first and then configures Vault.
 # Dev mode: in-memory storage, root token "root". Not for anything but local testing.
-name: ghapp-dev
+name: github-app-dev
 services:
   vault:
     image: ${VAULT_IMAGE:-hashicorp/vault:1.21}

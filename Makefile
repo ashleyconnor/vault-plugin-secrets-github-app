@@ -5,7 +5,7 @@ VERSION ?=
 LDFLAGS := -X github.com/ashleyconnor/vault-plugin-secrets-github-app/internal/version.Version=$(VERSION)
 build:
 	CGO_ENABLED=0 go build -ldflags "$(LDFLAGS)" -o bin/vault-plugin-secrets-github-app ./cmd/vault-plugin-secrets-github-app
-	go build -o bin/ghapp-webhook-relay ./cmd/ghapp-webhook-relay
+	go build -o bin/github-app-webhook-relay ./cmd/github-app-webhook-relay
 test:
 	go test -race -count=1 ./...
 # Runs the plugin in a real Vault container against a fake GitHub API. Needs Docker.

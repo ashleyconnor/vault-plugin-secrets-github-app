@@ -8,14 +8,14 @@ Citations refer to `REFERENCES.md`. Background and decisions are in `SUMMARY.md`
 sequenceDiagram
     participant Job as GitHub Actions job
     participant JWT as Vault JWT auth
-    participant Plugin as ghapp plugin
+    participant Plugin as github-app plugin
     participant GH as GitHub API
-    participant Relay as ghapp-webhook-relay
+    participant Relay as github-app-webhook-relay
 
     Job->>Job: request OIDC token (id-token: write)
     Job->>JWT: login (role bound to repo / ref / workflow claims)
     JWT-->>Job: Vault token
-    Job->>Plugin: read ghapp/token/#lt;role#gt;
+    Job->>Plugin: read github-app/token/#lt;role#gt;
     Plugin->>GH: sign App JWT, POST /app/installations/{id}/access_tokens<br/>{repository_ids, permissions} fixed by the role
     GH-->>Plugin: installation token
     Plugin-->>Job: installation token + lease
@@ -25,7 +25,7 @@ sequenceDiagram
     Note over GH,Relay: backstop if the job dies first
     GH->>Relay: workflow_run completed webhook
     Relay->>Relay: HMAC check, retries
-    Relay->>Plugin: ghapp/runs/#lt;run_id#gt;/revoke run_attempt=N
+    Relay->>Plugin: github-app/runs/#lt;run_id#gt;/revoke run_attempt=N
     Plugin->>GH: close attempts #le; N, then DELETE their tokens
 ```
 
@@ -36,17 +36,17 @@ sequenceDiagram
 | `config` | Write `app_id`, `private_key`, `base_url`, `allow_insecure_base_url`, `trusted_auth_mounts`, `trusted_issuers`, `issuer_mode`. The key is write-only; reads return the key fingerprint GitHub shows in the App settings. The config path is marked for seal wrap, which only takes effect on Vault Enterprise with an HSM or KMS seal; on Community Edition it is protected by the normal storage barrier. `base_url` must be https (http only with `allow_insecure_base_url`), and changing it needs `private_key` in the same write. |
 | `config/rotate` | Verifies a new key with `GET /app` before promoting it; a rejected key leaves the old one in place. Warns the operator to delete the old key in the GitHub UI. |
 | `roles/<name>` | `installation_id`; `repository_ids`, `caller_repository`, or an explicit `allow_all_repositories`; required `permissions`; `ttl` (clamped to 1h); optional caller bindings `bound_repository_owner_ids`, `bound_repository_ids`, `bound_subjects`, `bound_claims`. On write, `permissions` are checked against `GET /app/installations/{id}`: an unknown installation or an ungranted permission is refused; if GitHub cannot be asked (no config yet, network error) the role is saved with a warning. Reads include usage stats. |
-| `token/<role>` | Reads the caller's identity from a trusted auth mount, checks the issuer allowlist, then the role's caller bindings, then that the caller's run attempt is not closed, then mints a token with the role's fixed scope. The response includes `token_sha256`, the base64 SHA-256 that GitHub's audit log shows as `hashed_token`; run `vault secrets tune -audit-non-hmac-response-keys=token_sha256 ghapp` so audit logs record it in clear and a GitHub action can be traced to its lease. Lease is non-renewable, TTL no more than 1h. Lease data keeps the token, base URL, role, `DisplayName`, `EntityID` and `run_id`. The token is indexed under its run. |
+| `token/<role>` | Reads the caller's identity from a trusted auth mount, checks the issuer allowlist, then the role's caller bindings, then that the caller's run attempt is not closed, then mints a token with the role's fixed scope. The response includes `token_sha256`, the base64 SHA-256 that GitHub's audit log shows as `hashed_token`; run `vault secrets tune -audit-non-hmac-response-keys=token_sha256 github-app` so audit logs record it in clear and a GitHub action can be traced to its lease. Lease is non-renewable, TTL no more than 1h. Lease data keeps the token, base URL, role, `DisplayName`, `EntityID` and `run_id`. The token is indexed under its run. |
 | lease revoke | `DELETE /installation/token`. A `401` counts as already revoked [16]. Other errors are returned so Vault retries. Removes the run-index entry. |
 | `runs/` (list), `runs/<run_id>` (read) | Runs that hold live tokens, and each token's role, attempt and times (never the token itself). A closed run also shows `closed_through_attempt`. |
 | `runs/<run_id>/revoke` | Closes the run (up to `run_attempt`, or for good without it), then deletes the matching tokens at GitHub. Entries stay until GitHub confirms, so a failure can be retried. |
 | `report/roles` | `last_used`, `issued_count` and `last_error` per role; flags `stale` (no successful issue within `stale_after`, default 90 days) and `failing` (last attempt failed). |
-| `ghapp-webhook-relay` | Separate small HTTP service: checks `X-Hub-Signature-256`, and on `workflow_run` `completed` calls `runs/<run_id>/revoke` with the event's `run_attempt` and a revoke-only Vault token. Retries failures in the background, ignores repeated delivery IDs, caps bodies at 1 MB and concurrent deliveries at 32. |
+| `github-app-webhook-relay` | Separate small HTTP service: checks `X-Hub-Signature-256`, and on `workflow_run` `completed` calls `runs/<run_id>/revoke` with the event's `run_attempt` and a revoke-only Vault token. Retries failures in the background, ignores repeated delivery IDs, caps bodies at 1 MB and concurrent deliveries at 32. |
 
 Role input note: `permissions` is a key/value field. Vault does not split it on commas, so pass JSON:
 
 ```bash
-vault write ghapp/roles/ci - <<'EOF'
+vault write github-app/roles/ci - <<'EOF'
 {"installation_id": 123, "repository_ids": [456], "permissions": {"contents": "read", "issues": "write"}}
 EOF
 ```
@@ -63,9 +63,9 @@ vault write auth/jwt/role/ci - <<'EOF'
                     "repository_id": "repository_id", "repository_owner_id": "repository_owner_id",
                     "run_id": "run_id", "run_attempt": "run_attempt", "ref": "ref",
                     "event_name": "event_name", "environment": "environment"},
- "token_policies": ["ghapp-ci"], "token_ttl": "10m"}
+ "token_policies": ["github-app-ci"], "token_ttl": "10m"}
 EOF
-vault write ghapp/config trusted_auth_mounts=$(vault auth list -format=json | jq -r '."jwt/".accessor')
+vault write github-app/config trusted_auth_mounts=$(vault auth list -format=json | jq -r '."jwt/".accessor')
 ```
 
 Trust comes from the auth mount, not from the claims:
@@ -99,7 +99,7 @@ Vault resolves ACL templates before a request reaches the plugin, so templated p
 With roles named `repo-<repository_id>`:
 
 ```hcl
-path "ghapp/token/repo-{{identity.entity.aliases.auth_jwt_1a2b3c.metadata.repository_id}}" {
+path "github-app/token/repo-{{identity.entity.aliases.auth_jwt_1a2b3c.metadata.repository_id}}" {
   capabilities = ["read"]
 }
 ```
@@ -132,10 +132,10 @@ Revoking a run deletes its GitHub tokens, but the run's Vault token stays valid 
 - Error messages repeat only the `message` field of a GitHub JSON error, cut to 200 bytes, never a raw body: errors reach Vault callers, and a misdirected `base_url` must not become a way to read another service.
 
 ### Webhook revocation
-GitHub signs the raw body. An external plugin never receives it: the plugin gRPC `Request` carries parsed `Data` and passthrough headers, but no body or HTTP request, so `PathsSpecial.Binary` does not help. The receiver is therefore `ghapp-webhook-relay`, a separate binary (the sidecar alternative from open question 2). Give it a token with only:
+GitHub signs the raw body. An external plugin never receives it: the plugin gRPC `Request` carries parsed `Data` and passthrough headers, but no body or HTTP request, so `PathsSpecial.Binary` does not help. The receiver is therefore `github-app-webhook-relay`, a separate binary (the sidecar alternative from open question 2). Give it a token with only:
 
 ```hcl
-path "ghapp/runs/+/revoke" { capabilities = ["update"] }
+path "github-app/runs/+/revoke" { capabilities = ["update"] }
 ```
 
 GitHub signatures carry no timestamp, and GitHub does not redeliver a failed webhook by itself. So the relay:
@@ -167,7 +167,7 @@ v1 features from `PRIOR-ART.md`:
 - [x] **Trusted-issuer allowlist** at mount level, with `enforce` and `audit` modes [9].
 - [x] **Stale-role reporting**: `last_used` / `last_error` per role, `report/roles`.
 - [x] **Run index**: `run_id -> tokens`, filled at issue time. It holds tokens rather than lease IDs, because Vault assigns the lease ID after the plugin returns.
-- [x] **`workflow_run` revocation**: `ghapp-webhook-relay` sidecar. An in-Vault receiver is not possible for an external plugin (see above).
+- [x] **`workflow_run` revocation**: `github-app-webhook-relay` sidecar. An in-Vault receiver is not possible for an external plugin (see above).
 - [x] **Security review fixes (2026-12)**: `trusted_auth_mounts`, run-ID alias check, role `bound_claims`, run closure by attempt, fail-closed repository scope, `base_url` hardening, relay retries, dedupe and limits.
 - [ ] **SSRF guard**, only if the plugin fetches issuer keys itself (option B) [9]. Not needed while Vault's JWT auth validates tokens. `base_url` is admin-set, https-only and needs the key to change; it does not block private addresses, because GHES often lives on one.
 - [ ] Later: option B (plugin-verified JWT); KMS or Transit signing behind the `Client` interface; multi-App routing; metrics.

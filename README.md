@@ -15,7 +15,7 @@ A HashiCorp Vault secrets engine that mints short-lived, narrowly scoped **GitHu
 | Path | Purpose |
 |---|---|
 | `cmd/vault-plugin-secrets-github-app/` | Plugin entry point |
-| `cmd/ghapp-webhook-relay/` | `workflow_run` webhook receiver that revokes a finished run's tokens |
+| `cmd/github-app-webhook-relay/` | `workflow_run` webhook receiver that revokes a finished run's tokens |
 | `internal/backend/` | The secrets engine: `path_config.go` (credentials, rotation, issuer allowlist), `path_role.go` and `role.go` (roles, caller bindings), `path_token.go` (mint, lease, revoke), `path_runs.go` (run index), `path_report.go` (role usage), `caller.go` (GitHub identity from the Vault entity) |
 | `internal/github/` | GitHub client (JWT signing, mint, revoke, key check) behind an interface; key fingerprints; webhook signatures |
 | `internal/webhookrelay/` | The relay's HTTP handler |
@@ -27,7 +27,7 @@ A HashiCorp Vault secrets engine that mints short-lived, narrowly scoped **GitHu
 ## Develop
 ```bash
 make test    # go test -race
-make build   # bin/vault-plugin-secrets-github-app, bin/ghapp-webhook-relay
+make build   # bin/vault-plugin-secrets-github-app, bin/github-app-webhook-relay
 make integration   # needs Docker
 ```
 

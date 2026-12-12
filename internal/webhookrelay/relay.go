@@ -9,7 +9,7 @@
 // <mount>/runs/<run_id>/revoke with the event's run_attempt and a Vault token
 // that should be allowed to do nothing else:
 //
-//	path "ghapp/runs/+/revoke" { capabilities = ["update"] }
+//	path "github-app/runs/+/revoke" { capabilities = ["update"] }
 //
 // GitHub does not redeliver a failed webhook on its own, so the relay retries
 // a failed revoke itself, in the background, with backoff.

@@ -18,14 +18,14 @@ This picks up where the [tutorial](TUTORIAL.md) ends. Each section stands alone.
 Each recipe below is one more role and policy on the same setup, and each one stands alone. The pattern is always the same:
 
 1. **A role** that says what the token can reach and do.
-2. **A plain policy** that grants `read` on `ghapp/token/<role>`.
+2. **A plain policy** that grants `read` on `github-app/token/<role>`.
 3. **The policy attached** to a login role. Usually that's the everyday `actions` login role from [tutorial step 4](TUTORIAL.md#4-let-actions-runs-log-in):
    ```bash
    vault write auth/jwt/role/actions role_type=jwt \
-     token_policies=ghapp-actions,ghapp-go-deps,ghapp-release,ghapp-cross-repo-pr,ghapp-commenter
+     token_policies=github-app-actions,github-app-go-deps,github-app-release,github-app-cross-repo-pr,github-app-commenter
    ```
    This updates only `token_policies` and keeps the rest of the role. Pass `role_type=jwt` again, or Vault treats the write as an OIDC role and refuses it.
-4. **A workflow step** that reads `ghapp/token/<role>` with `vault-action`, plus the `revoke-self` step from [tutorial step 7](TUTORIAL.md#7-use-it-in-a-workflow).
+4. **A workflow step** that reads `github-app/token/<role>` with `vault-action`, plus the `revoke-self` step from [tutorial step 7](TUTORIAL.md#7-use-it-in-a-workflow).
 
 | Recipe                                                                   | Token reaches       | Permissions                             | Who may ask           |
 | ------------------------------------------------------------------------ | ------------------- | --------------------------------------- | --------------------- |
@@ -52,7 +52,7 @@ Add `plexy` to the App installation's repository access, and make sure the App h
 #### Create the role
 
 ```bash
-vault write ghapp/roles/go-deps - <<'EOF'
+vault write github-app/roles/go-deps - <<'EOF'
 {
   "installation_id": <INSTALLATION_ID>,
   "repository_ids": [943714310],
@@ -73,17 +73,17 @@ EOF
 #### Create the policy and attach it
 
 ```bash
-vault policy write ghapp-go-deps - <<'EOF'
-path "ghapp/token/go-deps" {
+vault policy write github-app-go-deps - <<'EOF'
+path "github-app/token/go-deps" {
   capabilities = ["read"]
 }
 EOF
 ```
 
-Add `ghapp-go-deps` to the login role's `token_policies` ([tutorial step 4](TUTORIAL.md#4-let-actions-runs-log-in)), next to `ghapp-actions`, as shown at the top of this section:
+Add `github-app-go-deps` to the login role's `token_policies` ([tutorial step 4](TUTORIAL.md#4-let-actions-runs-log-in)), next to `github-app-actions`, as shown at the top of this section:
 
 ```bash
-vault write auth/jwt/role/actions role_type=jwt token_policies=ghapp-actions,ghapp-go-deps
+vault write auth/jwt/role/actions role_type=jwt token_policies=github-app-actions,github-app-go-deps
 ```
 
 This updates only the fields you pass and keeps the rest of the role. `role_type=jwt` must be repeated, or Vault treats the write as an OIDC role and refuses it.
@@ -119,7 +119,7 @@ jobs:
           jwtGithubAudience: vault
           exportToken: true
           secrets: |
-            ghapp/token/go-deps token | GO_DEPS_TOKEN
+            github-app/token/go-deps token | GO_DEPS_TOKEN
 
       - name: Download modules
         env:
@@ -141,14 +141,14 @@ jobs:
 - The `insteadOf` rule applies to all of `github.com`, so the same step works for any number of private modules. The role decides which repositories the token can actually read.
 - Setting it through `GIT_CONFIG_*` variables keeps the token out of `~/.gitconfig`, and the setting ends with the step.
 - `GOPRIVATE` makes `go` fetch matching modules straight from GitHub and skip the public checksum database, which can't see private code.
-- A job that also needs its own repo's token can list both lines under `secrets:` (`ghapp/token/actions token | GH_TOKEN`).
+- A job that also needs its own repo's token can list both lines under `secrets:` (`github-app/token/actions token | GH_TOKEN`).
 
 #### Result
 
-Run against a real App as an instaboxd run, with `GHAPP_GO_DEPS=plexy make dev-up` and `dev/vault-dev.sh go-deps-check ashleyconnor/instaboxd github.com/ashleyconnor/plexy`:
+Run against a real App as an instaboxd run, with `GITHUB_APP_GO_DEPS=plexy make dev-up` and `dev/vault-dev.sh go-deps-check ashleyconnor/instaboxd github.com/ashleyconnor/plexy`:
 
 ```
-==> read ghapp/token/go-deps: OK, permissions {'contents': 'read', 'metadata': 'read'}, repository_ids 943714310
+==> read github-app/token/go-deps: OK, permissions {'contents': 'read', 'metadata': 'read'}, repository_ids 943714310
 
 REPO                                 VISIB.   git ls-remote with the go-deps token
 ashleyconnor/plexy                   private  ok
@@ -174,7 +174,7 @@ fatal: repository 'https://github.com/ashleyconnor/plexy/' not found
 **Problem:** a workflow should tag and publish a release. With the job's `GITHUB_TOKEN`, the release it creates doesn't trigger other workflows (GitHub suppresses events from `GITHUB_TOKEN`), so a `on: release` publish job never runs. A token from your App does trigger them.
 
 ```bash
-vault write ghapp/roles/release - <<'EOF'
+vault write github-app/roles/release - <<'EOF'
 {
   "installation_id": <INSTALLATION_ID>,
   "caller_repository": true,
@@ -184,8 +184,8 @@ vault write ghapp/roles/release - <<'EOF'
   "ttl": "10m"
 }
 EOF
-vault policy write ghapp-release - <<'EOF'
-path "ghapp/token/release" { capabilities = ["read"] }
+vault policy write github-app-release - <<'EOF'
+path "github-app/token/release" { capabilities = ["read"] }
 EOF
 ```
 
@@ -213,7 +213,7 @@ jobs:
           role: actions
           jwtGithubAudience: vault
           exportToken: true
-          secrets: ghapp/token/release token | RELEASE_TOKEN
+          secrets: github-app/token/release token | RELEASE_TOKEN
       - run: gh release create "${{ inputs.version }}" --repo "$GITHUB_REPOSITORY" --target main --generate-notes
         env:
           GH_TOKEN: ${{ env.RELEASE_TOKEN }}
@@ -240,7 +240,7 @@ The token tagged and released its own repo, and was refused on another.
 This role is the opposite of `caller_repository`. The token always reaches the **target** (`repository_ids`, streamterm's ID), and only a named **source** repo may ask for it (`bound_repository_ids`):
 
 ```bash
-vault write ghapp/roles/cross-repo-pr - <<'EOF'
+vault write github-app/roles/cross-repo-pr - <<'EOF'
 {
   "installation_id": <INSTALLATION_ID>,
   "repository_ids": [1437839292],
@@ -250,14 +250,14 @@ vault write ghapp/roles/cross-repo-pr - <<'EOF'
   "ttl": "10m"
 }
 EOF
-vault policy write ghapp-cross-repo-pr - <<'EOF'
-path "ghapp/token/cross-repo-pr" { capabilities = ["read"] }
+vault policy write github-app-cross-repo-pr - <<'EOF'
+path "github-app/token/cross-repo-pr" { capabilities = ["read"] }
 EOF
 ```
 
 Don't leave out `bound_claims` here. Without it, anyone who can push a branch to instaboxd could write to streamterm from that branch, even with no access to streamterm. With it, only code that has landed on instaboxd's `main` gets the token.
 
-Steps in instaboxd's workflow (after the same `vault-action` step, with `secrets: ghapp/token/cross-repo-pr token | PR_TOKEN`):
+Steps in instaboxd's workflow (after the same `vault-action` step, with `secrets: github-app/token/cross-repo-pr token | PR_TOKEN`):
 
 ```yaml
 - uses: actions/checkout@v4
@@ -305,7 +305,7 @@ The token could write to streamterm but not to the repo it was minted from, and 
 **Problem:** a check should comment its results on the PR (coverage, a plan diff, a preview URL) under your bot's name. Within a single repo `GITHUB_TOKEN` can comment too. Use this when you want the App as the author, or the same role across all your repos without granting `pull-requests: write` to every workflow.
 
 ```bash
-vault write ghapp/roles/commenter - <<'EOF'
+vault write github-app/roles/commenter - <<'EOF'
 {
   "installation_id": <INSTALLATION_ID>,
   "caller_repository": true,
@@ -314,14 +314,14 @@ vault write ghapp/roles/commenter - <<'EOF'
   "ttl": "10m"
 }
 EOF
-vault policy write ghapp-commenter - <<'EOF'
-path "ghapp/token/commenter" { capabilities = ["read"] }
+vault policy write github-app-commenter - <<'EOF'
+path "github-app/token/commenter" { capabilities = ["read"] }
 EOF
 ```
 
 ```yaml
 on: pull_request
-# ...vault-action with: secrets: ghapp/token/commenter token | COMMENT_TOKEN
+# ...vault-action with: secrets: github-app/token/commenter token | COMMENT_TOKEN
       - run: gh pr comment "${{ github.event.pull_request.number }}" --body-file results.md
         env:
           GH_TOKEN: ${{ env.COMMENT_TOKEN }}
@@ -346,7 +346,7 @@ Run against a real App, as a streamterm run commenting on the PR the previous re
 Gate it at **login**, with a second JWT login role. The deploy policy is attached only there:
 
 ```bash
-vault write ghapp/roles/deploy - <<'EOF'
+vault write github-app/roles/deploy - <<'EOF'
 {
   "installation_id": <INSTALLATION_ID>,
   "caller_repository": true,
@@ -355,8 +355,8 @@ vault write ghapp/roles/deploy - <<'EOF'
   "ttl": "10m"
 }
 EOF
-vault policy write ghapp-deploy - <<'EOF'
-path "ghapp/token/deploy" { capabilities = ["read"] }
+vault policy write github-app-deploy - <<'EOF'
+path "github-app/token/deploy" { capabilities = ["read"] }
 EOF
 vault write auth/jwt/role/deploy - <<'EOF'
 {
@@ -370,7 +370,7 @@ vault write auth/jwt/role/deploy - <<'EOF'
   },
   "claim_mappings": {"iss": "iss", "sub": "sub", "repository": "repository",
                      "repository_id": "repository_id", "repository_owner_id": "repository_owner_id"},
-  "token_policies": ["ghapp-deploy"],
+  "token_policies": ["github-app-deploy"],
   "token_ttl": "10m"
 }
 EOF
@@ -403,7 +403,7 @@ Use two narrow roles instead, and give each token only to the step that needs it
 - `infra-commit`: `contents=write` on the infrastructure repo only, and only for runs on `main`.
 
 ```bash
-vault write ghapp/roles/infra-commit - <<'EOF'
+vault write github-app/roles/infra-commit - <<'EOF'
 {
   "installation_id": <INSTALLATION_ID>,
   "repository_ids": [<INFRA_REPO_ID>],
@@ -413,10 +413,10 @@ vault write ghapp/roles/infra-commit - <<'EOF'
   "ttl": "10m"
 }
 EOF
-vault policy write ghapp-infra-commit - <<'EOF'
-path "ghapp/token/infra-commit" { capabilities = ["read"] }
+vault policy write github-app-infra-commit - <<'EOF'
+path "github-app/token/infra-commit" { capabilities = ["read"] }
 EOF
-vault write auth/jwt/role/actions role_type=jwt token_policies=ghapp-actions,ghapp-go-deps,ghapp-infra-commit
+vault write auth/jwt/role/actions role_type=jwt token_policies=github-app-actions,github-app-go-deps,github-app-infra-commit
 ```
 
 `bound_claims` keeps the write token on `main` even though the everyday login role carries its policy: a run on a feature branch can still read `go-deps`, but not `infra-commit`.
@@ -451,7 +451,7 @@ jobs:
           role: actions
           jwtGithubAudience: vault
           exportToken: true
-          secrets: ghapp/token/go-deps token | DEPS_TOKEN
+          secrets: github-app/token/go-deps token | DEPS_TOKEN
       - run: |
           git config --global url."https://x-access-token:${DEPS_TOKEN}@github.com/".insteadOf "https://github.com/"
           GOPRIVATE=github.com/ashleyconnor/* go build ./... && go run ./cmd/gen > infra.yaml
@@ -474,11 +474,11 @@ jobs:
           role: actions
           jwtGithubAudience: vault
           exportToken: true
-          secrets: ghapp/token/infra-commit token | COMMIT_TOKEN
+          secrets: github-app/token/infra-commit token | COMMIT_TOKEN
       - run: |
           git clone "https://x-access-token:${COMMIT_TOKEN}@github.com/ashleyconnor/infra" infra
           cp infra.yaml infra/ && cd infra
-          git -c user.name=ghapp-bot -c user.email=ghapp-bot@users.noreply.github.com commit -am "Update from ${GITHUB_REPOSITORY}@${GITHUB_SHA}"
+          git -c user.name=github-app-bot -c user.email=github-app-bot@users.noreply.github.com commit -am "Update from ${GITHUB_REPOSITORY}@${GITHUB_SHA}"
           git push
       - if: always()
         run: curl -sf -X POST -H "X-Vault-Token: $VAULT_TOKEN" "$VAULT_ADDR/v1/auth/token/revoke-self"
@@ -504,8 +504,8 @@ If it must be one job, fetch both tokens in one `vault-action` step, but keep th
           exportEnv: false           # tokens only as step outputs, not env for every step
           outputToken: true          # the Vault token as an output too, for the revoke step only
           secrets: |
-            ghapp/token/go-deps token | DEPS_TOKEN ;
-            ghapp/token/infra-commit token | COMMIT_TOKEN
+            github-app/token/go-deps token | DEPS_TOKEN ;
+            github-app/token/infra-commit token | COMMIT_TOKEN
       - name: build
         env:
           DEPS_TOKEN: ${{ steps.vault.outputs.DEPS_TOKEN }}
@@ -519,7 +519,7 @@ If it must be one job, fetch both tokens in one `vault-action` step, but keep th
         run: |
           git clone "https://x-access-token:${COMMIT_TOKEN}@github.com/ashleyconnor/infra" infra
           cp infra.yaml infra/ && cd infra
-          git -c user.name=ghapp-bot -c user.email=ghapp-bot@users.noreply.github.com commit -am "Update from ${GITHUB_REPOSITORY}@${GITHUB_SHA}"
+          git -c user.name=github-app-bot -c user.email=github-app-bot@users.noreply.github.com commit -am "Update from ${GITHUB_REPOSITORY}@${GITHUB_SHA}"
           git push
       - if: always()
         env:
@@ -534,7 +534,7 @@ Don't use `exportToken: true` here. The Vault token can read both roles, so a bu
 Both tokens are indexed under the run, whichever layout you use, so one revoke deletes both at GitHub and closes the run:
 
 ```
-$ vault write -f ghapp/runs/<run_id>/revoke
+$ vault write -f github-app/runs/<run_id>/revoke
 Key        Value
 ---        -----
 revoked    2
@@ -558,35 +558,35 @@ It also checks that two jobs of the same run, each with its own login, are revok
 
 **Problem:** a token may have leaked (through a compromised dependency, or a log that printed it), or a run is misbehaving. You need GitHub to reject every token the run holds immediately, rather than when they expire.
 
-No role is needed. An operator token with `update` on `ghapp/runs/+/revoke` (or `sudo` on `sys/leases/revoke-prefix` for the big switch) is enough.
+No role is needed. An operator token with `update` on `github-app/runs/+/revoke` (or `sudo` on `sys/leases/revoke-prefix` for the big switch) is enough.
 
 One run, every token it was issued, across roles:
 
 ```
-$ vault list ghapp/runs
+$ vault list github-app/runs
 Keys
 ----
 91797032569
 
-$ vault write -f ghapp/runs/91797032569/revoke
+$ vault write -f github-app/runs/91797032569/revoke
 Key        Value
 ---        -----
 revoked    2
 run_id     91797032569
 ```
 
-Both tokens (one `actions`, one `release`) answered HTTP 401 at GitHub straight after. Find the run ID in the Actions URL (`.../actions/runs/<run_id>`) or in `vault list ghapp/runs`.
+Both tokens (one `actions`, one `release`) answered HTTP 401 at GitHub straight after. Find the run ID in the Actions URL (`.../actions/runs/<run_id>`) or in `vault list github-app/runs`.
 
 The revoke also **closes** the run. Its Vault token may still be valid, but it can't mint any more GitHub tokens. Without `run_attempt` the whole run is closed for good. With `run_attempt=N`, only attempts up to N are revoked and closed, so a re-run (attempt N+1) still works.
 
 Everything the mount has issued:
 
 ```
-$ vault lease revoke -prefix ghapp/token/
+$ vault lease revoke -prefix github-app/token/
 All revocation operations queued successfully!
 ```
 
-Three tokens from three runs all answered 401 within three seconds. To stop new tokens too, delete the role (`vault delete ghapp/roles/<role>`) or the policy, or uninstall the App from the repo.
+Three tokens from three runs all answered 401 within three seconds. To stop new tokens too, delete the role (`vault delete github-app/roles/<role>`) or the policy, or uninstall the App from the repo.
 
 ## Revoke tokens early
 
@@ -603,26 +603,26 @@ The last two need no action from the workflow. When a lease or a Vault token exp
 To end a token sooner, revoke it explicitly. All three of these delete the token at GitHub:
 
 ```bash
-vault lease revoke ghapp/token/actions/WgtpbvDrSzuKiz66jCSEhd49  # one lease
+vault lease revoke github-app/token/actions/WgtpbvDrSzuKiz66jCSEhd49  # one lease
 vault token revoke -self                                         # as the run: its token and all its leases
-vault write -f ghapp/runs/<run_id>/revoke                        # every token a run was issued
+vault write -f github-app/runs/<run_id>/revoke                        # every token a run was issued
 ```
 
 The plugin indexes tokens by run (from `user_claim=run_id`), without storing token values:
 
 ```
-$ vault list ghapp/runs
+$ vault list github-app/runs
 Keys
 ----
 179703054621669
 
-$ vault read ghapp/runs/179703054621669
+$ vault read github-app/runs/179703054621669
 Key       Value
 ---       -----
 run_id    179703054621669
 tokens    [map[expires_at:2026-12-12T00:09:07Z id:4b3ce435bc3b6ff96305c0ad1b36cf8c issued_at:2026-12-11T23:09:07Z role:actions]]
 
-$ vault write -f ghapp/runs/179703054621669/revoke
+$ vault write -f github-app/runs/179703054621669/revoke
 Key        Value
 ---        -----
 revoked    1
@@ -631,21 +631,21 @@ run_id     179703054621669
 
 After each of these, GitHub answers 401 for the token. On REST and GraphQL that is immediate; Git operations may take a few seconds (see `docs/REFERENCES.md`).
 
-A run revoke also closes the run, so its Vault token can't mint again (see the kill switch above). `vault read ghapp/runs/<run_id>` shows `closed_through_attempt` once it has been closed. Closures are kept for 35 days, longer than GitHub lets you re-run.
+A run revoke also closes the run, so its Vault token can't mint again (see the kill switch above). `vault read github-app/runs/<run_id>` shows `closed_through_attempt` once it has been closed. Closures are kept for 35 days, longer than GitHub lets you re-run.
 
 ## Run the webhook relay (backstop)
 
-If a job is cancelled or its runner dies, the revoke step never runs. `ghapp-webhook-relay` closes that gap. It receives GitHub's `workflow_run` webhook, checks its signature, and on `completed` revokes and closes the attempt that completed (the event's `run_attempt`). A re-run of the same run keeps working, and a late or replayed event for an older attempt leaves it alone.
+If a job is cancelled or its runner dies, the revoke step never runs. `github-app-webhook-relay` closes that gap. It receives GitHub's `workflow_run` webhook, checks its signature, and on `completed` revokes and closes the attempt that completed (the event's `run_attempt`). A re-run of the same run keeps working, and a late or replayed event for an older attempt leaves it alone.
 
 GitHub doesn't redeliver a failed webhook by itself, so the relay retries a failed revoke in the background (after 10 s, 1 m, 4 m and 15 m) and answers GitHub 202. It remembers delivery IDs for a day, so a redelivery isn't acted on twice. It reads at most 1 MB before checking the signature and handles 32 deliveries at a time.
 
 Give it a token that can do nothing else:
 
 ```bash
-vault policy write ghapp-relay - <<'EOF'
-path "ghapp/runs/+/revoke" { capabilities = ["update"] }
+vault policy write github-app-relay - <<'EOF'
+path "github-app/runs/+/revoke" { capabilities = ["update"] }
 EOF
-vault token create -policy=ghapp-relay -period=24h -orphan
+vault token create -policy=github-app-relay -period=24h -orphan
 ```
 
 Run it with:
@@ -654,12 +654,12 @@ Run it with:
 | --------------------------- | -------------------------------------------------- |
 | `GITHUB_WEBHOOK_SECRET`     | The App's webhook secret (required).               |
 | `VAULT_ADDR`, `VAULT_TOKEN` | Vault and the relay's revoke-only token.           |
-| `GHAPP_MOUNT`               | Mount path, default `ghapp`.                       |
+| `GITHUB_APP_MOUNT`               | Mount path, default `github-app`.                       |
 | `LISTEN_ADDR`               | Default `:8080`. Serves `/webhook` and `/healthz`. |
 
 ```bash
 make build
-GITHUB_WEBHOOK_SECRET=... VAULT_ADDR=https://vault.example.com VAULT_TOKEN=... bin/ghapp-webhook-relay
+GITHUB_WEBHOOK_SECRET=... VAULT_ADDR=https://vault.example.com VAULT_TOKEN=... bin/github-app-webhook-relay
 ```
 
 Then point the App's webhook URL at `https://<relay-host>/webhook` and subscribe it to **Workflow run** events (in the App settings from [tutorial step 1](TUTORIAL.md#1-create-a-github-app); set a webhook secret and tick **Active**). The relay itself speaks plain HTTP: put TLS in front of it (a load balancer or reverse proxy).
@@ -679,7 +679,7 @@ Each login role binds the claims that define its level, and attaches one plain p
 ### The plugin roles
 
 ```bash
-vault write ghapp/roles/pr - <<'EOF'
+vault write github-app/roles/pr - <<'EOF'
 {
   "installation_id": <INSTALLATION_ID>,
   "caller_repository": true,
@@ -689,7 +689,7 @@ vault write ghapp/roles/pr - <<'EOF'
   "ttl": "10m"
 }
 EOF
-vault write ghapp/roles/release - <<'EOF'
+vault write github-app/roles/release - <<'EOF'
 {
   "installation_id": <INSTALLATION_ID>,
   "caller_repository": true,
@@ -699,7 +699,7 @@ vault write ghapp/roles/release - <<'EOF'
   "ttl": "10m"
 }
 EOF
-vault write ghapp/roles/deploy - <<'EOF'
+vault write github-app/roles/deploy - <<'EOF'
 {
   "installation_id": <INSTALLATION_ID>,
   "caller_repository": true,
@@ -714,14 +714,14 @@ EOF
 ### One plain policy per plugin role
 
 ```bash
-vault policy write ghapp-pr - <<'EOF'
-path "ghapp/token/pr" { capabilities = ["read"] }
+vault policy write github-app-pr - <<'EOF'
+path "github-app/token/pr" { capabilities = ["read"] }
 EOF
-vault policy write ghapp-release - <<'EOF'
-path "ghapp/token/release" { capabilities = ["read"] }
+vault policy write github-app-release - <<'EOF'
+path "github-app/token/release" { capabilities = ["read"] }
 EOF
-vault policy write ghapp-deploy - <<'EOF'
-path "ghapp/token/deploy" { capabilities = ["read"] }
+vault policy write github-app-deploy - <<'EOF'
+path "github-app/token/deploy" { capabilities = ["read"] }
 EOF
 ```
 
@@ -742,7 +742,7 @@ vault write auth/jwt/role/actions-pr - <<'EOF'
     "run_id": "run_id", "run_attempt": "run_attempt", "ref": "ref",
     "event_name": "event_name", "environment": "environment"
   },
-  "token_policies": ["ghapp-pr"],
+  "token_policies": ["github-app-pr"],
   "token_ttl": "10m"
 }
 EOF
@@ -758,7 +758,7 @@ vault write auth/jwt/role/actions-main - <<'EOF'
     "run_id": "run_id", "run_attempt": "run_attempt", "ref": "ref",
     "event_name": "event_name", "environment": "environment"
   },
-  "token_policies": ["ghapp-release"],
+  "token_policies": ["github-app-release"],
   "token_ttl": "10m"
 }
 EOF
@@ -774,7 +774,7 @@ vault write auth/jwt/role/actions-deploy - <<'EOF'
     "run_id": "run_id", "run_attempt": "run_attempt", "ref": "ref",
     "event_name": "event_name", "environment": "environment"
   },
-  "token_policies": ["ghapp-deploy"],
+  "token_policies": ["github-app-deploy"],
   "token_ttl": "10m"
 }
 EOF
@@ -801,7 +801,7 @@ jobs:
           path: jwt
           role: actions-pr
           jwtGithubAudience: vault
-          secrets: ghapp/token/pr token | GH_TOKEN
+          secrets: github-app/token/pr token | GH_TOKEN
   release: # on: push to main
     steps:
       - uses: hashicorp/vault-action@v4
@@ -811,7 +811,7 @@ jobs:
           path: jwt
           role: actions-main
           jwtGithubAudience: vault
-          secrets: ghapp/token/release token | GH_TOKEN
+          secrets: github-app/token/release token | GH_TOKEN
   deploy:
     environment: production
     steps:
@@ -822,7 +822,7 @@ jobs:
           path: jwt
           role: actions-deploy
           jwtGithubAudience: vault
-          secrets: ghapp/token/deploy token | GH_TOKEN
+          secrets: github-app/token/deploy token | GH_TOKEN
 ```
 
 ### What each run gets
@@ -857,19 +857,19 @@ PR run with the release policy by mistake: refused (caller's event_name "pull_re
 
 You can combine these with the login roles above. A run only gets what every layer allows.
 
-- **Templated policies.** Any claim in `claim_mappings` becomes alias metadata, and a policy can put it in a path. [Different permissions per repo](#different-permissions-per-repo) does this per repository (`ghapp/token/repo-{{identity.entity.aliases.<accessor>.metadata.repository_id}}`), and the same works for `environment` or `repository_owner_id` if you name roles after them.
-- **Identity groups.** Set `groups_claim` on a login role to a claim, and Vault makes the run a member of the external group whose alias matches that claim's value. With `"groups_claim": "repository_id"`, a group `release-repos` with one group alias per repository ID, and the `ghapp-release` policy on the group, you add or remove repos from release by editing the group's aliases, not the policies or roles. Groups have to match on a claim: each run is a new entity (`user_claim=run_id`), so adding entities to a group by hand doesn't work.
+- **Templated policies.** Any claim in `claim_mappings` becomes alias metadata, and a policy can put it in a path. [Different permissions per repo](#different-permissions-per-repo) does this per repository (`github-app/token/repo-{{identity.entity.aliases.<accessor>.metadata.repository_id}}`), and the same works for `environment` or `repository_owner_id` if you name roles after them.
+- **Identity groups.** Set `groups_claim` on a login role to a claim, and Vault makes the run a member of the external group whose alias matches that claim's value. With `"groups_claim": "repository_id"`, a group `release-repos` with one group alias per repository ID, and the `github-app-release` policy on the group, you add or remove repos from release by editing the group's aliases, not the policies or roles. Groups have to match on a claim: each run is a new entity (`user_claim=run_id`), so adding entities to a group by hand doesn't work.
 
   ```bash
   ACCESSOR=$(vault auth list -format=json | jq -r '."jwt/".accessor')
   vault write auth/jwt/role/actions-main role_type=jwt groups_claim=repository_id
-  GID=$(vault write -field=id identity/group name=release-repos type=external policies=ghapp-release)
+  GID=$(vault write -field=id identity/group name=release-repos type=external policies=github-app-release)
   vault write identity/group-alias name=1166020596 mount_accessor=$ACCESSOR canonical_id=$GID   # instaboxd
   ```
 
   `integration/trustlevels_test.go` checks that a repo with a group alias reads `token/release` and a repo without one is denied.
 
-- **Sentinel** (Vault Enterprise only). Endpoint-governing policies (EGPs) on `ghapp/token/*` can check any request or identity attribute, such as a claim in alias metadata or the time of day, for example to refuse deploy tokens outside working hours. Community Edition has no equivalent: use the plugin role's `bound_claims` for claim checks.
+- **Sentinel** (Vault Enterprise only). Endpoint-governing policies (EGPs) on `github-app/token/*` can check any request or identity attribute, such as a claim in alias metadata or the time of day, for example to refuse deploy tokens outside working hours. Community Edition has no equivalent: use the plugin role's `bound_claims` for claim checks.
 
 ## Different permissions per repo
 
@@ -878,7 +878,7 @@ The shared role gives every repo the same permissions. If some repos need more (
 Name each role after the repo's ID:
 
 ```bash
-vault write ghapp/roles/repo-1166020596 - <<'EOF'
+vault write github-app/roles/repo-1166020596 - <<'EOF'
 {
   "installation_id": <INSTALLATION_ID>,
   "caller_repository": true,
@@ -893,8 +893,8 @@ Vault fills in policy templates before the request reaches the plugin. This poli
 
 ```bash
 ACCESSOR=$(vault auth list -format=json | jq -r '."jwt/".accessor')
-vault policy write ghapp-per-repo - <<EOF
-path "ghapp/token/repo-{{identity.entity.aliases.${ACCESSOR}.metadata.repository_id}}" {
+vault policy write github-app-per-repo - <<EOF
+path "github-app/token/repo-{{identity.entity.aliases.${ACCESSOR}.metadata.repository_id}}" {
   capabilities = ["read"]
 }
 EOF
@@ -903,27 +903,27 @@ EOF
 Which gives, for example:
 
 ```
-path "ghapp/token/repo-{{identity.entity.aliases.auth_jwt_2e1ccc09.metadata.repository_id}}" {
+path "github-app/token/repo-{{identity.entity.aliases.auth_jwt_2e1ccc09.metadata.repository_id}}" {
   capabilities = ["read"]
 }
 ```
 
-Use `repository_id`, not `repository`: `owner/name` contains a slash, which a role name can't, and the ID stays the same if the repo is renamed. Add `ghapp-per-repo` to the login role's `token_policies` next to `ghapp-actions`, and those repos' workflows read `ghapp/token/repo-${{ github.repository_id }}`.
+Use `repository_id`, not `repository`: `owner/name` contains a slash, which a role name can't, and the ID stays the same if the repo is renamed. Add `github-app-per-repo` to the login role's `token_policies` next to `github-app-actions`, and those repos' workflows read `github-app/token/repo-${{ github.repository_id }}`.
 
 Here Vault itself refuses a run's request for another repo's role. A streamterm run asking for instaboxd's:
 
 ```
-$ vault read ghapp/token/repo-1166020596
-Error reading ghapp/token/repo-1166020596: Error making API request.
+$ vault read github-app/token/repo-1166020596
+Error reading github-app/token/repo-1166020596: Error making API request.
 
-URL: GET http://127.0.0.1:8200/v1/ghapp/token/repo-1166020596
+URL: GET http://127.0.0.1:8200/v1/github-app/token/repo-1166020596
 Code: 403. Errors:
 
 * 1 error occurred:
 	* permission denied
 ```
 
-To try it locally, run `GHAPP_DEV_MODE=per-repo make dev-up`. It creates a `repo-<id>` role for every repo in the installation and the templated policy, and `dev-as-repo` adds a Vault column:
+To try it locally, run `GITHUB_APP_DEV_MODE=per-repo make dev-up`. It creates a `repo-<id>` role for every repo in the installation and the templated policy, and `dev-as-repo` adds a Vault column:
 
 ```
 REPO                                 VAULT repo-<id>    IN SCOPE   POST empty label
@@ -939,7 +939,7 @@ Run `make dev-up` without the variable to go back to the shared role.
 ### The config
 
 ```
-$ vault read ghapp/config
+$ vault read github-app/config
 Key                        Value
 ---                        -----
 app_id                     <APP_ID>
@@ -950,7 +950,7 @@ trusted_auth_mounts        [auth_jwt_5c9e01d2]
 trusted_issuers            []
 ```
 
-The private key is write-only. Rotate it with `ghapp/config/rotate` (see [Operate it](#operate-it)).
+The private key is write-only. Rotate it with `github-app/config/rotate` (see [Operate it](#operate-it)).
 
 ### Trusted auth mounts
 
@@ -961,11 +961,11 @@ Any JWT or OIDC auth mount can copy any value onto a Vault identity through its 
 Optionally, refuse any caller whose token wasn't issued by GitHub Actions. Turn it on once logins work: with it on, callers with no JWT identity, including the root token, can no longer mint.
 
 ```bash
-vault write ghapp/config trusted_issuers=https://token.actions.githubusercontent.com
+vault write github-app/config trusted_issuers=https://token.actions.githubusercontent.com
 ```
 
 ```
-$ vault read ghapp/token/dev          # as root, with the allowlist on
+$ vault read github-app/token/dev          # as root, with the allowlist on
 * caller has no JWT identity, so its issuer cannot be checked
 ```
 
@@ -994,13 +994,13 @@ $ vault write auth/jwt/login role=actions jwt=<token from someone-else/their-rep
 The plugin checks a role against the installation when you write it, so a mistake fails straight away, not at the first token request:
 
 ```
-$ vault write ghapp/roles/bad installation_id=<INSTALLATION_ID> allow_all_repositories=true permissions=administration=write
+$ vault write github-app/roles/bad installation_id=<INSTALLATION_ID> allow_all_repositories=true permissions=administration=write
 * installation <INSTALLATION_ID> does not grant the App: administration=write (not granted to the installation)
 
-$ vault write ghapp/roles/deps installation_id=<INSTALLATION_ID> repository_ids=943714310,1 permissions=contents=read
+$ vault write github-app/roles/deps installation_id=<INSTALLATION_ID> repository_ids=943714310,1 permissions=contents=read
 * installation <INSTALLATION_ID> can't reach repository_ids 1: install the App on them, or check they weren't deleted or transferred
 
-$ vault write ghapp/roles/deps installation_id=<INSTALLATION_ID> permissions=contents=read
+$ vault write github-app/roles/deps installation_id=<INSTALLATION_ID> permissions=contents=read
 * set repository_ids, set caller_repository=true, or explicitly set allow_all_repositories=true
 ```
 
@@ -1027,7 +1027,7 @@ A streamterm run reading the role (token values redacted here):
 
 ```json
 {
-  "lease_id": "ghapp/token/actions/WgtpbvDrSzuKiz66jCSEhd49",
+  "lease_id": "github-app/token/actions/WgtpbvDrSzuKiz66jCSEhd49",
   "lease_duration": 600,
   "renewable": false,
   "data": {
@@ -1053,17 +1053,17 @@ GOOS=linux GOARCH=amd64 CGO_ENABLED=0 go build \
   -o bin/vault-plugin-secrets-github-app ./cmd/vault-plugin-secrets-github-app
 ```
 
-Check the running version with `vault secrets list -detailed | grep ghapp`.
+Check the running version with `vault secrets list -detailed | grep github-app`.
 
 To upgrade, register the new build under its new version, pin the mount to it, and reload:
 
 ```bash
 vault plugin register -sha256="$NEW_SHA256" -version=v0.2.0 secret vault-plugin-secrets-github-app
-vault secrets tune -plugin-version=v0.2.0 ghapp
+vault secrets tune -plugin-version=v0.2.0 github-app
 vault plugin reload -plugin=vault-plugin-secrets-github-app
 ```
 
-`vault plugin reload -mounts=ghapp` returns 404 on Vault 1.21. Reload by plugin name instead.
+`vault plugin reload -mounts=github-app` returns 404 on Vault 1.21. Reload by plugin name instead.
 
 ## The local dev setup
 
@@ -1073,11 +1073,11 @@ vault plugin reload -plugin=vault-plugin-secrets-github-app
 
 ## Operate it
 
-- **Role usage**: `vault read ghapp/report/roles` shows each role's issue count, last use and last error, and lists stale and failing roles. Change the stale threshold with `stale_after`.
-- **Key rotation**: generate a new key in the App settings, then `vault write ghapp/config/rotate private_key=@new.pem`, then delete the old key at GitHub.
+- **Role usage**: `vault read github-app/report/roles` shows each role's issue count, last use and last error, and lists stale and failing roles. Change the stale threshold with `stale_after`.
+- **Key rotation**: generate a new key in the App settings, then `vault write github-app/config/rotate private_key=@new.pem`, then delete the old key at GitHub.
 - **Audit tracing**: to make `token_sha256` searchable in Vault's audit log, exempt it from HMAC:
   ```bash
-  vault secrets tune -audit-non-hmac-response-keys=token_sha256 ghapp
+  vault secrets tune -audit-non-hmac-response-keys=token_sha256 github-app
   ```
   Match it against `hashed_token` in GitHub's audit log.
 - **GitHub traffic**: requests carry `User-Agent: vault-plugin-secrets-github-app/<version>`.
@@ -1086,11 +1086,11 @@ vault plugin reload -plugin=vault-plugin-secrets-github-app
 
 | Error                                                                                                                                              | Cause                                                                                                                                                             |
 | -------------------------------------------------------------------------------------------------------------------------------------------------- | ----------------------------------------------------------------------------------------------------------------------------------------------------------------- |
-| `permission denied` (403) on `ghapp/token/actions`                                                                                                 | The run's Vault token lacks the `ghapp-actions` policy. Check the login role's `token_policies` and `vault token lookup`.                                         |
-| `permission denied` (403) on `ghapp/token/repo-<id>` ([per repo](#different-permissions-per-repo))                                                                                     | The templated policy doesn't match: wrong accessor, `repository_id` missing from `claim_mappings`, or a role named after a different repo.                        |
+| `permission denied` (403) on `github-app/token/actions`                                                                                                 | The run's Vault token lacks the `github-app-actions` policy. Check the login role's `token_policies` and `vault token lookup`.                                         |
+| `permission denied` (403) on `github-app/token/repo-<id>` ([per repo](#different-permissions-per-repo))                                                                                     | The templated policy doesn't match: wrong accessor, `repository_id` missing from `claim_mappings`, or a role named after a different repo.                        |
 | `claim "repository_owner_id" does not match` at login                                                                                              | The run's repo is owned by someone not in the login role's `bound_claims`.                                                                                        |
 | `caller has no JWT identity, so its issuer cannot be checked`                                                                                      | `trusted_issuers` is set and the caller didn't log in through JWT auth (e.g. root).                                                                               |
-| `auth mount auth_jwt_… is not in trusted_auth_mounts` / `trusted_auth_mounts is empty`                                                             | The run logged in through a JWT mount the plugin doesn't trust. Add its accessor: `vault write ghapp/config trusted_auth_mounts=<accessor>` ([tutorial step 4](TUTORIAL.md#4-let-actions-runs-log-in)).             |
+| `auth mount auth_jwt_… is not in trusted_auth_mounts` / `trusted_auth_mounts is empty`                                                             | The run logged in through a JWT mount the plugin doesn't trust. Add its accessor: `vault write github-app/config trusted_auth_mounts=<accessor>` ([tutorial step 4](TUTORIAL.md#4-let-actions-runs-log-in)).             |
 | `the JWT auth role's user_claim must be run_id`                                                                                                    | Set `user_claim=run_id` on the JWT login role.                                                                                                                    |
 | `caller's event_name "…" is not allowed by this role's bound_claims`                                                                               | The role only serves the listed triggers or branches. Run it from one of them, or change the role's `bound_claims`.                                               |
 | `run … has been revoked and is closed`                                                                                                             | The run (or this attempt) was revoked, by an operator or by the relay when it completed. Re-run the workflow to get a new attempt.                                |

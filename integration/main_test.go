@@ -134,7 +134,7 @@ func run(m *testing.M) (int, error) {
 
 // buildPlugin cross-compiles the plugin for Linux and returns its path and sha256.
 func buildPlugin() (string, string, error) {
-	dir, err := os.MkdirTemp("", "ghapp-plugin-")
+	dir, err := os.MkdirTemp("", "github-app-plugin-")
 	if err != nil {
 		return "", "", err
 	}
@@ -192,7 +192,7 @@ func pubPEM(k *rsa.PublicKey) string {
 // the fake, and disables it afterwards.
 func mount(t *testing.T) string {
 	t.Helper()
-	path := "ghapp-" + strings.ToLower(strings.NewReplacer("/", "-", "_", "-").Replace(t.Name()))
+	path := "github-app-" + strings.ToLower(strings.NewReplacer("/", "-", "_", "-").Replace(t.Name()))
 	if len(path) > 60 {
 		path = path[:60]
 	}

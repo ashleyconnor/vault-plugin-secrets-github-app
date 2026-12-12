@@ -81,9 +81,9 @@ func (b *backend) periodic(ctx context.Context, req *logical.Request) error {
 }
 
 const backendHelp = `
-The ghapp backend mints short-lived GitHub App installation tokens from named
+The github-app backend mints short-lived GitHub App installation tokens from named
 roles and revokes them at GitHub when the Vault lease is revoked. Tokens issued
 to a GitHub Actions run are indexed by run_id, so a whole run can be revoked at
-once through runs/<run_id>/revoke (which cmd/ghapp-webhook-relay calls when
+once through runs/<run_id>/revoke (which cmd/github-app-webhook-relay calls when
 GitHub reports a workflow_run as completed).
 `
