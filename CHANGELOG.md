@@ -13,6 +13,7 @@ so every release needs a `## [x.y.z] - YYYY-MM-DD` section here first.
 ### Added
 - `github-app-webhook-relay-lambda`: the webhook relay for AWS Lambda, as a receiver function that queues completed runs on SQS and a worker function that revokes them (`make lambda`).
 - Terraform examples for the webhook relay in `examples/terraform`: AWS Lambda with SQS, and ECS Fargate. Each sets up the GitHub webhook and a Vault AWS auth role with a revoke-only policy.
+- Releases made while the repository is public sign `SHA256SUMS` with keyless cosign (`SHA256SUMS.sigstore.json`). [SECURITY.md](SECURITY.md#verifying-releases) shows how to verify it.
 
 ## [0.0.1] - 2026-12-12
 
