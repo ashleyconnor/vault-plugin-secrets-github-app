@@ -108,11 +108,14 @@ func (b *backend) tokenRead(ctx context.Context, req *logical.Request, d *framew
 		}
 	}
 
-	var tok *github.InstallationToken
-	err = b.withApp(cfg, func(app github.App) (err error) {
-		tok, err = b.gh.MintToken(ctx, app, mintReq)
-		return err
-	})
+	var account int64
+	if r.InstallationLookup {
+		if account, err = r.lookupAccount(c); err != nil {
+			b.recordUse(ctx, req.Storage, roleName, err.Error())
+			return logical.ErrorResponse(err.Error()), nil
+		}
+	}
+	tok, err := b.mintFor(ctx, cfg, r, account, mintReq)
 	if err != nil {
 		b.recordUse(ctx, req.Storage, roleName, err.Error())
 		return nil, err
@@ -153,6 +156,9 @@ func (b *backend) tokenRead(ctx context.Context, req *logical.Request, d *framew
 	b.recordUse(ctx, req.Storage, roleName, "")
 
 	ttl := r.TTL
+	if ttl == 0 {
+		ttl = min(b.System().DefaultLeaseTTL(), github.MaxTokenTTL)
+	}
 	if remaining := tok.ExpiresAt.Sub(b.now()); !tok.ExpiresAt.IsZero() && remaining < ttl {
 		ttl = remaining
 	}

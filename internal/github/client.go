@@ -72,6 +72,10 @@ type Client interface {
 	// metadata-only token, pages through GET /installation/repositories, and
 	// deletes the token again.
 	InstallationRepositories(ctx context.Context, app App, installationID int64) ([]Repository, error)
+	// InstallationForAccount finds the App's installation on the account
+	// (user or organization) with this ID, through GET /app/installations.
+	// ErrInstallationNotFound means there is none.
+	InstallationForAccount(ctx context.Context, app App, accountID int64) (int64, error)
 }
 
 // Repository is one repository an installation can reach.
@@ -170,7 +174,11 @@ func (c *httpClient) MintToken(ctx context.Context, app App, r MintRequest) (*In
 		return nil, err
 	}
 	if status != http.StatusCreated {
-		return nil, jwtStatusError(status, fmt.Errorf("github mint failed: HTTP %d: %s", status, errMessage(out)))
+		err := jwtStatusError(status, fmt.Errorf("github mint failed: HTTP %d: %s", status, errMessage(out)))
+		if status == http.StatusNotFound {
+			err = fmt.Errorf("%w: %w", ErrInstallationNotFound, err)
+		}
+		return nil, err
 	}
 	var parsed struct {
 		Token       string            `json:"token"`
@@ -270,6 +278,44 @@ func (c *httpClient) InstallationRepositories(ctx context.Context, app App, inst
 		}
 	}
 	return nil, fmt.Errorf("installation %d has more than %d repositories; not checked", installationID, maxRepoPages*100)
+}
+
+// maxInstallationPages bounds GET /app/installations at 10,000 installations.
+const maxInstallationPages = 100
+
+func (c *httpClient) InstallationForAccount(ctx context.Context, app App, accountID int64) (int64, error) {
+	jwtStr, err := c.appJWT(app)
+	if err != nil {
+		return 0, err
+	}
+	for page := 1; page <= maxInstallationPages; page++ {
+		url := fmt.Sprintf("%s/app/installations?per_page=100&page=%d", baseOrDefault(app.BaseURL), page)
+		status, out, err := c.do(ctx, http.MethodGet, url, jwtStr, nil)
+		if err != nil {
+			return 0, err
+		}
+		if status != http.StatusOK {
+			return 0, jwtStatusError(status, fmt.Errorf("github installation listing failed: HTTP %d: %s", status, errMessage(out)))
+		}
+		var parsed []struct {
+			ID      int64 `json:"id"`
+			Account struct {
+				ID int64 `json:"id"`
+			} `json:"account"`
+		}
+		if err := json.Unmarshal(out, &parsed); err != nil {
+			return 0, errors.New("github installation listing returned an unreadable response")
+		}
+		for _, inst := range parsed {
+			if inst.Account.ID == accountID {
+				return inst.ID, nil
+			}
+		}
+		if len(parsed) < 100 {
+			break
+		}
+	}
+	return 0, fmt.Errorf("%w on account %d", ErrInstallationNotFound, accountID)
 }
 
 // UnknownRepositoryIDs reports which of ids the installation can't reach,

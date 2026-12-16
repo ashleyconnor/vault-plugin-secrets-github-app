@@ -191,3 +191,28 @@ func TestMintFallsBackToSecondKey(t *testing.T) {
 	}
 	mintedToken(t, read(t, vc, m+"/token/ci"))
 }
+
+// installation_lookup finds the installation by account ID, and follows a
+// reinstall, which gives the account a new installation ID.
+func TestInstallationLookupFollowsReinstall(t *testing.T) {
+	m := mount(t)
+	gh.SetAccount(21, 5001)
+	write(t, m+"/roles/org", map[string]any{
+		"installation_lookup": true, "installation_owner_id": 5001, "repository_ids": "11", "permissions": "contents=read"})
+	if got := mintedToken(t, read(t, vc, m+"/token/org")).InstallationID; got != 21 {
+		t.Fatalf("minted from installation %d, want 21", got)
+	}
+
+	gh.SetInstallation(21, nil) // uninstalled
+	gh.SetAccount(22, 5001)     // and installed again
+	if got := mintedToken(t, read(t, vc, m+"/token/org")).InstallationID; got != 22 {
+		t.Fatalf("after reinstall minted from installation %d, want 22", got)
+	}
+
+	// A pinned role fails closed on the same reinstall.
+	write(t, m+"/roles/pinned", map[string]any{"installation_id": 22, "repository_ids": "11", "permissions": "contents=read"})
+	gh.SetInstallation(22, nil)
+	if _, err := vc.Logical().Read(m + "/token/pinned"); err == nil {
+		t.Fatal("a pinned role must fail once its installation is gone")
+	}
+}

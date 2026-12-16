@@ -41,6 +41,24 @@ type fakeGH struct {
 	// get ErrAppJWTRejected. mintKeys records the key each mint was signed with.
 	accept   map[string]bool
 	mintKeys []string
+	// accounts maps an account ID to its installation; lookups counts
+	// InstallationForAccount calls. gone lists installations that answer 404.
+	accounts map[int64]int64
+	lookups  int
+	gone     map[int64]bool
+}
+
+func (f *fakeGH) InstallationForAccount(_ context.Context, app github.App, account int64) (int64, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	if err := f.rejects(app); err != nil {
+		return 0, err
+	}
+	f.lookups++
+	if id, ok := f.accounts[account]; ok {
+		return id, nil
+	}
+	return 0, github.ErrInstallationNotFound
 }
 
 func (f *fakeGH) rejects(app github.App) error {
@@ -100,6 +118,9 @@ func (f *fakeGH) MintToken(_ context.Context, app github.App, r github.MintReque
 	}
 	if err := f.rejects(app); err != nil {
 		return nil, err
+	}
+	if f.gone[r.InstallationID] {
+		return nil, fmt.Errorf("%w: github mint failed: HTTP 404: Not Found", github.ErrInstallationNotFound)
 	}
 	f.minted = append(f.minted, r)
 	f.mintKeys = append(f.mintKeys, app.PrivateKeyPEM)
