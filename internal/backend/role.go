@@ -16,7 +16,12 @@ import (
 // role defines what a token may do. Whoever can read token/<role> gets exactly
 // this scope; callers cannot widen it.
 type role struct {
-	InstallationID       int64             `json:"installation_id"`
+	InstallationID int64 `json:"installation_id"`
+	// InstallationLookup, instead of InstallationID, finds the installation
+	// at mint time on the account with InstallationOwnerID, or for a
+	// caller_repository role on the caller's repository owner.
+	InstallationLookup   bool              `json:"installation_lookup,omitempty"`
+	InstallationOwnerID  int64             `json:"installation_owner_id,omitempty"`
 	RepositoryIDs        []int64           `json:"repository_ids"`
 	AllowAllRepositories bool              `json:"allow_all_repositories"`
 	Permissions          map[string]string `json:"permissions"`
@@ -47,8 +52,22 @@ var validAccess = map[string]bool{"read": true, "write": true, "admin": true}
 const maxRepositories = 500
 
 func (r *role) validate() error {
-	if r.InstallationID <= 0 {
-		return fmt.Errorf("installation_id is required")
+	if r.InstallationLookup {
+		switch {
+		case r.InstallationID != 0:
+			return fmt.Errorf("set installation_id or installation_lookup=true, not both")
+		case r.CallerRepository && r.InstallationOwnerID != 0:
+			return fmt.Errorf("a caller_repository role looks up the caller's repository owner; remove installation_owner_id")
+		case !r.CallerRepository && r.InstallationOwnerID <= 0:
+			return fmt.Errorf("installation_lookup needs installation_owner_id (the account's numeric ID), or caller_repository=true")
+		}
+	} else {
+		if r.InstallationID <= 0 {
+			return fmt.Errorf("installation_id is required, or set installation_lookup=true")
+		}
+		if r.InstallationOwnerID != 0 {
+			return fmt.Errorf("installation_owner_id needs installation_lookup=true")
+		}
 	}
 	if len(r.Permissions) == 0 {
 		return fmt.Errorf("permissions is required: a role must never inherit all of the installation's permissions")
@@ -96,6 +115,15 @@ func (r *role) validate() error {
 		}
 	}
 	return nil
+}
+
+// lookupAccount returns the account whose installation a lookup role mints
+// from. Call it only after authorize has accepted the caller.
+func (r *role) lookupAccount(c *caller) (int64, error) {
+	if r.CallerRepository {
+		return claimInt(c, claimRepositoryOwnerID)
+	}
+	return r.InstallationOwnerID, nil
 }
 
 // bindsCaller reports whether the role checks anything about the caller's

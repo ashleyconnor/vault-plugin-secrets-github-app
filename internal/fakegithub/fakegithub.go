@@ -55,6 +55,9 @@ type Server struct {
 	// repos holds per-installation repositories. Unlisted installations
 	// reach DefaultRepositories.
 	repos map[int64][]Repository
+	// accounts maps installation IDs to the account they are on, for
+	// GET /app/installations. Only installations listed here are returned.
+	accounts map[int64]int64
 	// userAgents counts the User-Agent headers seen, for tests.
 	userAgents map[string]int
 
@@ -83,6 +86,7 @@ func New(appID int64, keys ...*rsa.PublicKey) (*Server, error) {
 	s.URL = "http://" + ln.Addr().String()
 	mux := http.NewServeMux()
 	mux.HandleFunc("GET /app", s.getApp)
+	mux.HandleFunc("GET /app/installations", s.listInstallations)
 	mux.HandleFunc("GET /app/installations/{id}", s.getInstallation)
 	mux.HandleFunc("POST /app/installations/{id}/access_tokens", s.mint)
 	mux.HandleFunc("DELETE /installation/token", s.revoke)
@@ -135,6 +139,35 @@ func (s *Server) SetInstallation(id int64, perms map[string]string) {
 	s.mu.Lock()
 	s.grants[id] = perms
 	s.mu.Unlock()
+}
+
+// SetAccount puts installation id on the account with accountID, as listed
+// by GET /app/installations.
+func (s *Server) SetAccount(id, accountID int64) {
+	s.mu.Lock()
+	if s.accounts == nil {
+		s.accounts = map[int64]int64{}
+	}
+	s.accounts[id] = accountID
+	s.mu.Unlock()
+}
+
+func (s *Server) listInstallations(w http.ResponseWriter, r *http.Request) {
+	if msg := s.checkAppJWT(r); msg != "" {
+		ghError(w, http.StatusUnauthorized, msg)
+		return
+	}
+	out := []map[string]any{}
+	if r.URL.Query().Get("page") == "1" {
+		s.mu.Lock()
+		for id, account := range s.accounts {
+			if _, ok := s.installation(id); ok {
+				out = append(out, map[string]any{"id": id, "account": map[string]any{"id": account}})
+			}
+		}
+		s.mu.Unlock()
+	}
+	writeJSON(w, http.StatusOK, out)
 }
 
 // UserAgents returns how often each User-Agent header was seen.

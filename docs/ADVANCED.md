@@ -1013,7 +1013,9 @@ Roles take repository IDs only, never names.
 
 | Field                         | Effect                                                                                                                         |
 | ----------------------------- | ------------------------------------------------------------------------------------------------------------------------------ |
-| `installation_id`             | The App installation that mints the token. Required.                                                                           |
+| `installation_id`             | The App installation that mints the token. Set this or `installation_lookup`.                                                  |
+| `installation_lookup=true`    | Find the installation when a token is asked for, instead of pinning it. See [Installation lookup](#installation-lookup).        |
+| `installation_owner_id`       | With `installation_lookup`: the numeric ID of the user or organization whose installation to use. Not for `caller_repository`. |
 | `permissions`                 | The token's permissions, e.g. `{"contents": "read"}`. Required, and checked against what the installation granted.             |
 | `caller_repository=true`      | The token reaches only the calling run's repository. Needs `bound_repository_owner_ids`.                                       |
 | `repository_ids`              | A fixed list of repos for the token, whoever asks. Checked against the installation.                                           |
@@ -1022,7 +1024,30 @@ Roles take repository IDs only, never names.
 | `bound_repository_ids`        | Only callers from these repos may use the role.                                                                                |
 | `bound_subjects`              | Glob patterns for the caller's `sub`, e.g. `repo:ashleyconnor/*:ref:refs/heads/main`.                                          |
 | `bound_claims`                | Allowed values for any mapped claim, e.g. `{"event_name": ["push"], "ref": "refs/heads/main"}`. `*` is a glob. Use it on roles that write. |
-| `ttl`                         | Lease TTL, at most 1h (GitHub's limit).                                                                                        |
+| `ttl`                         | Lease TTL, at most 1h (GitHub's limit). Unset or `0` uses the mount's default lease TTL (`vault secrets tune -default-lease-ttl`), still capped at 1h. |
+
+### Installation lookup
+
+A role names its installation in one of two ways:
+
+- **`installation_id`** pins it. If the App is uninstalled and installed again, the account gets a new installation ID, and the role fails until you update it. Nothing changes without you.
+- **`installation_lookup=true`** finds it when a token is asked for. The plugin lists the App's installations (`GET /app/installations`) and takes the one on the account, matched by numeric account ID, never by name. A reinstall is picked up without changing the role.
+
+```bash
+# The organization's installation, for fixed repositories:
+vault write github-app/roles/release installation_lookup=true installation_owner_id=<ORG_ID> \
+  repository_ids=<REPO_ID> permissions=contents=write
+
+# Each run's own owner, so one role serves every account in bound_repository_owner_ids:
+vault write github-app/roles/actions installation_lookup=true caller_repository=true \
+  bound_repository_owner_ids=<OWNER_ID>,<OTHER_OWNER_ID> permissions=issues=write
+```
+
+For a `caller_repository` role, the account is the caller's `repository_owner_id` claim, after `bound_repository_owner_ids` has accepted it. The installation is looked up per owner and kept for 5 minutes. If GitHub then says that installation is gone, the plugin looks it up again once.
+
+The trade-off: with a lookup, the plugin trusts whatever installation of the App is on that account now. Whoever administers the account (an organization owner) can uninstall and reinstall it with other repositories, and the role follows. A pinned `installation_id` trusts only the installation you checked. Use lookup for accounts whose owners you trust, and pin roles that write to sensitive repositories.
+
+When a role with `installation_owner_id` is written, its permissions and `repository_ids` are checked against the installation found then. A `caller_repository` lookup role can't be checked until a run calls, so the write warns instead.
 
 ### A successful token response
 

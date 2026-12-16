@@ -29,8 +29,9 @@ const (
 
 type backend struct {
 	*framework.Backend
-	gh  github.Client
-	now func() time.Time
+	gh            github.Client
+	now           func() time.Time
+	installations installationCache
 }
 
 // Factory is the entry point Vault calls to build the backend.

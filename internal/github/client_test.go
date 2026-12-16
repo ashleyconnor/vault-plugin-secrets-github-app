@@ -293,3 +293,39 @@ func TestHTTPClientMarksRejectedJWT(t *testing.T) {
 		t.Fatalf("a 403 is not a rejected JWT: %v", err)
 	}
 }
+
+func TestHTTPClientInstallationForAccount(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if r.URL.Path != "/app/installations" {
+			w.WriteHeader(http.StatusNotFound)
+			return
+		}
+		// Page 1 is full, so the client must ask for page 2.
+		var items []string
+		if r.URL.Query().Get("page") == "1" {
+			for i := range 100 {
+				items = append(items, fmt.Sprintf(`{"id":%d,"account":{"id":%d}}`, i+1, i+1000))
+			}
+		} else {
+			items = []string{`{"id":500,"account":{"id":77}}`}
+		}
+		_, _ = w.Write([]byte("[" + strings.Join(items, ",") + "]"))
+	}))
+	defer srv.Close()
+	app := App{ID: 1, PrivateKeyPEM: newKeyPEM(t), BaseURL: srv.URL}
+	c := NewHTTPClient()
+	if id, err := c.InstallationForAccount(context.Background(), app, 1005); err != nil || id != 6 {
+		t.Fatalf("page 1: %d, %v", id, err)
+	}
+	if id, err := c.InstallationForAccount(context.Background(), app, 77); err != nil || id != 500 {
+		t.Fatalf("page 2: %d, %v", id, err)
+	}
+	if _, err := c.InstallationForAccount(context.Background(), app, 1); !errors.Is(err, ErrInstallationNotFound) {
+		t.Fatalf("unknown account: %v", err)
+	}
+	// A mint 404 (installation gone) is ErrInstallationNotFound too.
+	_, err := c.MintToken(context.Background(), app, MintRequest{InstallationID: 9, RepositoryIDs: []int64{1}, Permissions: map[string]string{"contents": "read"}})
+	if !errors.Is(err, ErrInstallationNotFound) {
+		t.Fatalf("mint 404: %v", err)
+	}
+}
