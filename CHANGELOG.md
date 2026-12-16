@@ -10,6 +10,8 @@ so every release needs a `## [x.y.z] - YYYY-MM-DD` section here first.
 
 ## [Unreleased]
 
+## [0.0.2] - 2026-12-16
+
 ### Added
 - Several App private keys for zero-downtime rotation: `config/keys` adds, lists, promotes and removes keys by `key_id`. The primary signs App JWTs; if GitHub answers 401, the other keys are tried in order.
 - `github-app-webhook-relay-lambda`: the webhook relay for AWS Lambda, as a receiver function that queues completed runs on SQS and a worker function that revokes them (`make lambda`).
@@ -39,5 +41,6 @@ so every release needs a `## [x.y.z] - YYYY-MM-DD` section here first.
 ### Security
 - Require Go 1.26.12 and update golang.org/x/net (v0.65.0), go-jose (v4.1.9) and OpenTelemetry (v1.48.0), clearing the vulnerabilities govulncheck reported as reachable.
 
-[Unreleased]: https://github.com/ashleyconnor/vault-plugin-secrets-github-app/compare/v0.0.1...HEAD
+[Unreleased]: https://github.com/ashleyconnor/vault-plugin-secrets-github-app/compare/v0.0.2...HEAD
+[0.0.2]: https://github.com/ashleyconnor/vault-plugin-secrets-github-app/compare/v0.0.1...v0.0.2
 [0.0.1]: https://github.com/ashleyconnor/vault-plugin-secrets-github-app/releases/tag/v0.0.1
