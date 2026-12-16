@@ -15,6 +15,7 @@ so every release needs a `## [x.y.z] - YYYY-MM-DD` section here first.
 - `github-app-webhook-relay-lambda`: the webhook relay for AWS Lambda, as a receiver function that queues completed runs on SQS and a worker function that revokes them (`make lambda`).
 - Terraform examples for the webhook relay in `examples/terraform`: AWS Lambda with SQS, and ECS Fargate. Each sets up the GitHub webhook and a Vault AWS auth role with a revoke-only policy.
 - `installation_lookup=true` on a role finds the installation when a token is asked for, by the account's numeric ID (`installation_owner_id`, or the caller's owner for `caller_repository` roles), instead of pinning `installation_id`. It follows a reinstall.
+- Metrics, recorded with OpenTelemetry: tokens issued, denied (by reason) and revoked; GitHub API latency and errors by endpoint and status; GitHub rate limit remaining per App and installation; JWT signing failures; installation lookups. Scrape them in the Prometheus text format at `<mount>/metrics` (needs a token with read on it), or push them over OTLP by setting the standard `OTEL_EXPORTER_OTLP_*` variables at plugin registration. The webhook relay serves its own at `/metrics` on `METRICS_LISTEN_ADDR`. See [docs/ADVANCED.md](docs/ADVANCED.md#metrics).
 - Releases made while the repository is public sign `SHA256SUMS` with keyless cosign (`SHA256SUMS.sigstore.json`). [SECURITY.md](SECURITY.md#verifying-releases) shows how to verify it.
 
 ### Changed

@@ -8,6 +8,10 @@
 //	VAULT_ADDR, VAULT_TOKEN and the other standard VAULT_* variables
 //	GITHUB_APP_MOUNT       secrets engine mount path (default "github-app")
 //	LISTEN_ADDR            listen address (default ":8080")
+//	METRICS_LISTEN_ADDR    serve Prometheus text metrics at /metrics on this
+//	                       separate address, such as ":9090" (default: off).
+//	                       It is not served on LISTEN_ADDR, which faces GitHub.
+//	OTEL_EXPORTER_OTLP_*   push the same metrics over OTLP (standard variables)
 //
 // The Vault token needs only: path "<mount>/runs/+/revoke" { capabilities = ["update"] }.
 // Run it behind TLS (a load balancer or reverse proxy) and keep the token
@@ -15,6 +19,7 @@
 package main
 
 import (
+	"context"
 	"log/slog"
 	"net/http"
 	"os"
@@ -22,6 +27,7 @@ import (
 
 	vault "github.com/hashicorp/vault/api"
 
+	"github.com/ashleyconnor/vault-plugin-secrets-github-app/internal/telemetry"
 	"github.com/ashleyconnor/vault-plugin-secrets-github-app/internal/webhookrelay"
 )
 
@@ -40,11 +46,30 @@ func main() {
 	mount := envOr("GITHUB_APP_MOUNT", "github-app")
 	addr := envOr("LISTEN_ADDR", ":8080")
 
+	metrics, err := telemetry.Setup(context.Background(), telemetry.Config{ServiceName: "github-app-webhook-relay"})
+	if err != nil {
+		log.Error("telemetry", "error", err)
+		os.Exit(1)
+	}
+	defer func() { _ = metrics.Shutdown(context.Background()) }()
+	if maddr := os.Getenv("METRICS_LISTEN_ADDR"); maddr != "" {
+		mmux := http.NewServeMux()
+		mmux.Handle("/metrics", metrics)
+		msrv := &http.Server{Addr: maddr, Handler: mmux, ReadHeaderTimeout: 5 * time.Second}
+		go func() {
+			log.Info("serving metrics", "addr", maddr)
+			if err := msrv.ListenAndServe(); err != nil {
+				log.Error("metrics server stopped", "error", err)
+			}
+		}()
+	}
+
 	mux := http.NewServeMux()
 	mux.Handle("/webhook", &webhookrelay.Handler{
 		Secret:  []byte(secret),
 		Revoker: &webhookrelay.VaultRevoker{Mount: mount, Client: client},
 		Log:     log,
+		Mount:   mount,
 		Timeout: 8 * time.Second,
 	})
 	mux.HandleFunc("/healthz", func(w http.ResponseWriter, _ *http.Request) { w.WriteHeader(http.StatusOK) })

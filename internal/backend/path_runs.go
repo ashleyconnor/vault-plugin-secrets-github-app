@@ -13,6 +13,8 @@ import (
 
 	"github.com/hashicorp/vault/sdk/framework"
 	"github.com/hashicorp/vault/sdk/logical"
+
+	"github.com/ashleyconnor/vault-plugin-secrets-github-app/internal/telemetry"
 )
 
 // The run index maps a GitHub Actions run_id to the tokens issued to it:
@@ -37,6 +39,9 @@ type runEntry struct {
 	Token   string `json:"token"`
 	BaseURL string `json:"base_url"`
 	Role    string `json:"role"`
+	// InstallationID is the token's installation, for rate limit metrics.
+	// 0 for entries written before it was recorded.
+	InstallationID int64 `json:"installation_id,omitempty"`
 	// Attempt is the caller's run_attempt claim, 0 if it was not mapped.
 	Attempt   int64     `json:"attempt,omitempty"`
 	IssuedAt  time.Time `json:"issued_at"`
@@ -269,7 +274,9 @@ func (b *backend) revokeRun(ctx context.Context, s logical.Storage, runID string
 			continue
 		}
 		if b.now().Before(e.ExpiresAt) || e.ExpiresAt.IsZero() {
-			if err := b.gh.RevokeToken(ctx, e.BaseURL, e.Token); err != nil {
+			err := b.gh.RevokeToken(telemetry.WithInstallation(ctx, e.InstallationID), e.BaseURL, e.Token)
+			telemetry.TokenRevoked(ctx, telemetry.TriggerRun, err)
+			if err != nil {
 				errs = append(errs, fmt.Errorf("token %s: %w", k, err))
 				continue
 			}

@@ -8,6 +8,7 @@ import (
 	"time"
 
 	"github.com/ashleyconnor/vault-plugin-secrets-github-app/internal/github"
+	"github.com/ashleyconnor/vault-plugin-secrets-github-app/internal/telemetry"
 )
 
 // installationCacheTTL bounds how long a looked-up installation is reused.
@@ -57,6 +58,7 @@ func (b *backend) lookupInstallation(ctx context.Context, cfg *config, accountID
 	key := installationKey(cfg, accountID)
 	if !fresh {
 		if id, ok := b.installations.get(key, b.now()); ok {
+			telemetry.InstallationLookup(ctx, telemetry.LookupCacheHit)
 			return id, true, nil
 		}
 	}
@@ -67,13 +69,26 @@ func (b *backend) lookupInstallation(ctx context.Context, cfg *config, accountID
 	if err != nil {
 		b.installations.drop(key)
 		if errors.Is(err, github.ErrInstallationNotFound) {
-			return 0, false, fmt.Errorf("the GitHub App is not installed on account %d", accountID)
+			telemetry.InstallationLookup(ctx, telemetry.LookupNotFound)
+			return 0, false, notInstalledError{accountID}
 		}
+		telemetry.InstallationLookup(ctx, telemetry.LookupError)
 		return 0, false, err
 	}
+	telemetry.InstallationLookup(ctx, telemetry.LookupFound)
 	b.installations.put(key, id, b.now())
 	return id, false, nil
 }
+
+// notInstalledError is the lookup's "not installed" error. It matches
+// github.ErrInstallationNotFound without repeating its text.
+type notInstalledError struct{ account int64 }
+
+func (e notInstalledError) Error() string {
+	return fmt.Sprintf("the GitHub App is not installed on account %d", e.account)
+}
+
+func (notInstalledError) Is(target error) bool { return target == github.ErrInstallationNotFound }
 
 // mintFor mints mintReq. For a lookup role it resolves the installation on
 // accountID first, and if GitHub no longer knows a cached installation (the
@@ -96,6 +111,7 @@ func (b *backend) mintFor(ctx context.Context, cfg *config, r *role, accountID i
 	mintReq.InstallationID = id
 	tok, err := mint()
 	if cached && errors.Is(err, github.ErrInstallationNotFound) {
+		telemetry.InstallationLookup(ctx, telemetry.LookupStale)
 		if id, _, err = b.lookupInstallation(ctx, cfg, accountID, true); err != nil {
 			return nil, err
 		}

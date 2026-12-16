@@ -12,6 +12,7 @@ import (
 	"github.com/hashicorp/vault/sdk/logical"
 
 	"github.com/ashleyconnor/vault-plugin-secrets-github-app/internal/github"
+	"github.com/ashleyconnor/vault-plugin-secrets-github-app/internal/telemetry"
 	"github.com/ashleyconnor/vault-plugin-secrets-github-app/internal/version"
 )
 
@@ -32,6 +33,8 @@ type backend struct {
 	gh            github.Client
 	now           func() time.Time
 	installations installationCache
+	// metrics serves <mount>/metrics; nil until Factory sets telemetry up.
+	metrics *telemetry.Provider
 }
 
 // Factory is the entry point Vault calls to build the backend.
@@ -40,7 +43,26 @@ func Factory(ctx context.Context, conf *logical.BackendConfig) (logical.Backend,
 	if err := b.Setup(ctx, conf); err != nil {
 		return nil, err
 	}
+	// One Provider per plugin process, shared by every mount it serves. A
+	// bad OTEL_* setting must not stop the secrets engine from mounting:
+	// log it and run without metrics.
+	p, err := telemetry.Setup(context.WithoutCancel(ctx), telemetry.Config{ServiceName: telemetryServiceName})
+	if err != nil {
+		b.Logger().Error("metrics are disabled: telemetry setup failed", "error", err)
+	} else if p.Pushing {
+		b.Logger().Debug("pushing metrics over OTLP")
+	}
+	b.metrics = p
 	return b, nil
+}
+
+// telemetryServiceName is the OpenTelemetry service.name of the plugin.
+const telemetryServiceName = "vault-plugin-secrets-github-app"
+
+// HandleRequest tags the request's context with its mount, so every metric
+// recorded while serving it (GitHub calls included) carries the mount.
+func (b *backend) HandleRequest(ctx context.Context, req *logical.Request) (*logical.Response, error) {
+	return b.Backend.HandleRequest(telemetry.WithMount(ctx, req.MountPoint), req)
 }
 
 func newBackend(gh github.Client) *backend {
@@ -66,6 +88,7 @@ func newBackend(gh github.Client) *backend {
 			[]*framework.Path{b.pathToken()},
 			b.pathsRun(),
 			[]*framework.Path{b.pathRoleReport()},
+			[]*framework.Path{b.pathMetrics()},
 		),
 		Secrets:      []*framework.Secret{b.tokenSecret()},
 		PeriodicFunc: b.periodic,

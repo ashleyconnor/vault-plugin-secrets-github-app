@@ -9,6 +9,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"net"
 	"net/http"
 	"net/url"
 	"sort"
@@ -18,6 +19,7 @@ import (
 
 	"github.com/golang-jwt/jwt/v5"
 
+	"github.com/ashleyconnor/vault-plugin-secrets-github-app/internal/telemetry"
 	"github.com/ashleyconnor/vault-plugin-secrets-github-app/internal/version"
 )
 
@@ -49,9 +51,11 @@ type MintRequest struct {
 
 // InstallationToken is a minted GitHub installation token.
 type InstallationToken struct {
-	Token       string
-	ExpiresAt   time.Time
-	Permissions map[string]string
+	// InstallationID is the installation the token belongs to.
+	InstallationID int64
+	Token          string
+	ExpiresAt      time.Time
+	Permissions    map[string]string
 }
 
 // Client is the GitHub surface the backend depends on. It is an interface so
@@ -104,9 +108,10 @@ func NewHTTPClient() Client {
 	}, now: time.Now}
 }
 
-func (c *httpClient) appJWT(app App) (string, error) {
+func (c *httpClient) appJWT(ctx context.Context, app App) (string, error) {
 	key, err := jwt.ParseRSAPrivateKeyFromPEM([]byte(app.PrivateKeyPEM))
 	if err != nil {
+		telemetry.JWTSignFailure(ctx)
 		return "", fmt.Errorf("parsing private key: %w", err)
 	}
 	now := c.now()
@@ -115,10 +120,44 @@ func (c *httpClient) appJWT(app App) (string, error) {
 		IssuedAt:  jwt.NewNumericDate(now.Add(-30 * time.Second)), // allow clock drift
 		ExpiresAt: jwt.NewNumericDate(now.Add(9 * time.Minute)),   // GitHub max is 10m
 	}
-	return jwt.NewWithClaims(jwt.SigningMethodRS256, claims).SignedString(key)
+	signed, err := jwt.NewWithClaims(jwt.SigningMethodRS256, claims).SignedString(key)
+	if err != nil {
+		telemetry.JWTSignFailure(ctx)
+	}
+	return signed, err
 }
 
-func (c *httpClient) do(ctx context.Context, method, url, bearer string, body any) (int, []byte, error) {
+// Endpoint names for metrics. Each call site names its endpoint, so the
+// endpoint attribute never carries IDs from the URL.
+const (
+	epCreateToken       = "create_installation_token"
+	epDeleteToken       = "delete_installation_token"
+	epGetApp            = "get_app"
+	epGetInstallation   = "get_installation"
+	epListInstallations = "list_installations"
+	epListRepositories  = "list_installation_repositories"
+)
+
+// bucketOf says whose rate limit an endpoint spends: calls signed with the
+// App JWT spend the App's, calls made with an installation token spend that
+// installation's.
+func bucketOf(endpoint string) string {
+	switch endpoint {
+	case epDeleteToken, epListRepositories:
+		return telemetry.BucketInstallation
+	}
+	return telemetry.BucketApp
+}
+
+func (c *httpClient) do(ctx context.Context, endpoint, method, url, bearer string, body any) (status int, out []byte, err error) {
+	start := c.now()
+	defer func() {
+		errType := ""
+		if status == 0 && err != nil {
+			errType = transportErrorType(ctx, err)
+		}
+		telemetry.APIRequest(ctx, endpoint, status, errType, c.now().Sub(start))
+	}()
 	var rdr io.Reader
 	if body != nil {
 		b, err := json.Marshal(body)
@@ -142,8 +181,41 @@ func (c *httpClient) do(ctx context.Context, method, url, bearer string, body an
 		return 0, nil, err
 	}
 	defer resp.Body.Close()
-	out, err := io.ReadAll(io.LimitReader(resp.Body, 1<<20))
+	recordRateLimit(ctx, bucketOf(endpoint), resp.Header)
+	out, err = io.ReadAll(io.LimitReader(resp.Body, 1<<20))
 	return resp.StatusCode, out, err
+}
+
+// recordRateLimit reports GitHub's X-RateLimit-* headers, when present.
+func recordRateLimit(ctx context.Context, bucket string, h http.Header) {
+	remaining, err1 := strconv.ParseInt(h.Get("X-RateLimit-Remaining"), 10, 64)
+	limit, err2 := strconv.ParseInt(h.Get("X-RateLimit-Limit"), 10, 64)
+	if err1 != nil || err2 != nil {
+		return
+	}
+	reset, _ := strconv.ParseInt(h.Get("X-RateLimit-Reset"), 10, 64)
+	resource := h.Get("X-RateLimit-Resource")
+	switch resource {
+	case "core", "graphql", "search", "integration_manifest", "":
+	default:
+		resource = "other"
+	}
+	if resource == "" {
+		resource = "core"
+	}
+	telemetry.RateLimit(ctx, bucket, resource, remaining, limit, reset)
+}
+
+// transportErrorType classifies a call that got no HTTP response.
+func transportErrorType(ctx context.Context, err error) string {
+	var nerr net.Error
+	switch {
+	case errors.Is(err, context.DeadlineExceeded), errors.As(err, &nerr) && nerr.Timeout():
+		return "timeout"
+	case errors.Is(err, context.Canceled) || ctx.Err() != nil:
+		return "canceled"
+	}
+	return "transport"
 }
 
 func baseOrDefault(u string) string {
@@ -160,7 +232,7 @@ func (c *httpClient) MintToken(ctx context.Context, app App, r MintRequest) (*In
 	if len(r.RepositoryIDs) == 0 && !r.AllRepositories {
 		return nil, errors.New("refusing to mint a token with no repository_ids unless AllRepositories is set")
 	}
-	jwtStr, err := c.appJWT(app)
+	jwtStr, err := c.appJWT(ctx, app)
 	if err != nil {
 		return nil, err
 	}
@@ -169,7 +241,7 @@ func (c *httpClient) MintToken(ctx context.Context, app App, r MintRequest) (*In
 		body["repository_ids"] = r.RepositoryIDs
 	}
 	url := fmt.Sprintf("%s/app/installations/%d/access_tokens", baseOrDefault(app.BaseURL), r.InstallationID)
-	status, out, err := c.do(ctx, http.MethodPost, url, jwtStr, body)
+	status, out, err := c.do(ctx, epCreateToken, http.MethodPost, url, jwtStr, body)
 	if err != nil {
 		return nil, err
 	}
@@ -188,11 +260,11 @@ func (c *httpClient) MintToken(ctx context.Context, app App, r MintRequest) (*In
 	if err := json.Unmarshal(out, &parsed); err != nil || parsed.Token == "" {
 		return nil, errors.New("github mint returned an unreadable response")
 	}
-	return &InstallationToken{Token: parsed.Token, ExpiresAt: parsed.ExpiresAt, Permissions: parsed.Permissions}, nil
+	return &InstallationToken{InstallationID: r.InstallationID, Token: parsed.Token, ExpiresAt: parsed.ExpiresAt, Permissions: parsed.Permissions}, nil
 }
 
 func (c *httpClient) RevokeToken(ctx context.Context, baseURL, token string) error {
-	status, out, err := c.do(ctx, http.MethodDelete, baseOrDefault(baseURL)+"/installation/token", token, nil)
+	status, out, err := c.do(ctx, epDeleteToken, http.MethodDelete, baseOrDefault(baseURL)+"/installation/token", token, nil)
 	if err != nil {
 		return err
 	}
@@ -205,11 +277,11 @@ func (c *httpClient) RevokeToken(ctx context.Context, baseURL, token string) err
 }
 
 func (c *httpClient) VerifyKey(ctx context.Context, app App) error {
-	jwtStr, err := c.appJWT(app)
+	jwtStr, err := c.appJWT(ctx, app)
 	if err != nil {
 		return err
 	}
-	status, out, err := c.do(ctx, http.MethodGet, baseOrDefault(app.BaseURL)+"/app", jwtStr, nil)
+	status, out, err := c.do(ctx, epGetApp, http.MethodGet, baseOrDefault(app.BaseURL)+"/app", jwtStr, nil)
 	if err != nil {
 		return err
 	}
@@ -220,12 +292,12 @@ func (c *httpClient) VerifyKey(ctx context.Context, app App) error {
 }
 
 func (c *httpClient) InstallationPermissions(ctx context.Context, app App, installationID int64) (map[string]string, error) {
-	jwtStr, err := c.appJWT(app)
+	jwtStr, err := c.appJWT(ctx, app)
 	if err != nil {
 		return nil, err
 	}
 	url := fmt.Sprintf("%s/app/installations/%d", baseOrDefault(app.BaseURL), installationID)
-	status, out, err := c.do(ctx, http.MethodGet, url, jwtStr, nil)
+	status, out, err := c.do(ctx, epGetInstallation, http.MethodGet, url, jwtStr, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -246,6 +318,7 @@ func (c *httpClient) InstallationPermissions(ctx context.Context, app App, insta
 }
 
 func (c *httpClient) InstallationRepositories(ctx context.Context, app App, installationID int64) (repos []Repository, err error) {
+	ctx = telemetry.WithInstallation(ctx, installationID)
 	tok, err := c.MintToken(ctx, app, MintRequest{InstallationID: installationID, AllRepositories: true, Permissions: map[string]string{"metadata": "read"}})
 	if err != nil {
 		return nil, err
@@ -258,7 +331,7 @@ func (c *httpClient) InstallationRepositories(ctx context.Context, app App, inst
 	}()
 	for page := 1; page <= maxRepoPages; page++ {
 		url := fmt.Sprintf("%s/installation/repositories?per_page=100&page=%d", baseOrDefault(app.BaseURL), page)
-		status, out, err := c.do(ctx, http.MethodGet, url, tok.Token, nil)
+		status, out, err := c.do(ctx, epListRepositories, http.MethodGet, url, tok.Token, nil)
 		if err != nil {
 			return nil, err
 		}
@@ -284,13 +357,13 @@ func (c *httpClient) InstallationRepositories(ctx context.Context, app App, inst
 const maxInstallationPages = 100
 
 func (c *httpClient) InstallationForAccount(ctx context.Context, app App, accountID int64) (int64, error) {
-	jwtStr, err := c.appJWT(app)
+	jwtStr, err := c.appJWT(ctx, app)
 	if err != nil {
 		return 0, err
 	}
 	for page := 1; page <= maxInstallationPages; page++ {
 		url := fmt.Sprintf("%s/app/installations?per_page=100&page=%d", baseOrDefault(app.BaseURL), page)
-		status, out, err := c.do(ctx, http.MethodGet, url, jwtStr, nil)
+		status, out, err := c.do(ctx, epListInstallations, http.MethodGet, url, jwtStr, nil)
 		if err != nil {
 			return 0, err
 		}

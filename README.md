@@ -59,8 +59,9 @@ The relay runs outside Vault because a plugin never sees the raw webhook body, s
 | `cmd/vault-plugin-secrets-github-app/` | Plugin entry point |
 | `cmd/github-app-webhook-relay/` | `workflow_run` webhook receiver that revokes a finished run's tokens |
 | `cmd/github-app-webhook-relay-lambda/` | The same relay as two AWS Lambda functions joined by SQS |
-| `internal/backend/` | The secrets engine: `path_config.go` (credentials, rotation, issuer allowlist), `path_role.go` and `role.go` (roles, caller bindings), `path_token.go` (mint, lease, revoke), `path_runs.go` (run index), `path_report.go` (role usage), `caller.go` (GitHub identity from the Vault entity) |
+| `internal/backend/` | The secrets engine: `path_config.go` (credentials, rotation, issuer allowlist), `path_role.go` and `role.go` (roles, caller bindings), `path_token.go` (mint, lease, revoke), `path_runs.go` (run index), `path_report.go` (role usage), `path_metrics.go` (metrics), `caller.go` (GitHub identity from the Vault entity) |
 | `internal/github/` | GitHub client (JWT signing, mint, revoke, key check) behind an interface; key fingerprints; webhook signatures |
+| `internal/telemetry/` | Metrics: OpenTelemetry instruments, the Prometheus text exposition and optional OTLP push |
 | `internal/webhookrelay/` | The relay's HTTP handler |
 | `internal/lambdarelay/` | The Lambda receiver and worker around that handler |
 | `internal/fakegithub/` | Stateful fake of the GitHub API (mint, revoke, `GET /app`), used by the integration tests |

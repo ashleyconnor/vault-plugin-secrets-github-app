@@ -95,6 +95,11 @@ func New(appID int64, keys ...*rsa.PublicKey) (*Server, error) {
 		s.mu.Lock()
 		s.userAgents[r.Header.Get("User-Agent")]++
 		s.mu.Unlock()
+		// GitHub sends its rate limit on every API response.
+		w.Header().Set("X-RateLimit-Limit", "5000")
+		w.Header().Set("X-RateLimit-Remaining", "4999")
+		w.Header().Set("X-RateLimit-Reset", strconv.FormatInt(time.Now().Add(time.Hour).Unix(), 10))
+		w.Header().Set("X-RateLimit-Resource", "core")
 		mux.ServeHTTP(w, r)
 	})
 	s.srv = &http.Server{Handler: record, ReadHeaderTimeout: 5 * time.Second}
