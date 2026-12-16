@@ -11,6 +11,7 @@ This picks up where the [tutorial](TUTORIAL.md) ends. Each section stands alone.
 - [Install and upgrade](#install-and-upgrade)
 - [The local dev setup](#the-local-dev-setup)
 - [Operate it](#operate-it)
+- [Metrics](#metrics)
 - [Troubleshooting](#troubleshooting)
 
 ## Use cases
@@ -656,6 +657,7 @@ Run it with:
 | `VAULT_ADDR`, `VAULT_TOKEN` | Vault and the relay's revoke-only token.           |
 | `GITHUB_APP_MOUNT`          | Mount path, default `github-app`.                  |
 | `LISTEN_ADDR`               | Default `:8080`. Serves `/webhook` and `/healthz`. |
+| `METRICS_LISTEN_ADDR`       | Off by default. Serves [metrics](#relay-metrics) at `/metrics` on this separate address, such as `:9090`. |
 
 ```bash
 make build
@@ -1132,6 +1134,106 @@ Other operations:
 | `vault delete github-app/config/keys/<key_id>` | Removes a key. The last key can't be removed. |
 
 Reads never return key material. A build older than this one reads only the primary key, so a downgrade keeps working without the fallback.
+
+## Metrics
+
+The plugin records its metrics with OpenTelemetry. Read them in either of two ways:
+
+- **Scrape** `github-app/metrics`. It serves the mount's metrics in the Prometheus text format (OpenMetrics), which Prometheus, the OpenTelemetry Collector's `prometheus` receiver, Datadog, Grafana Alloy and other scrapers read.
+- **Push** over OTLP, by setting the standard `OTEL_EXPORTER_OTLP_*` variables when you register the plugin.
+
+Vault's own `telemetry` stanza and `sys/metrics` can't carry these metrics. The plugin runs as a separate process, and Vault only reports metrics from its own process. Vault does still report each mount's request timings (`vault.route.*`) and lease counts (`vault.expire.*`, `vault.secret.lease.creation`), so the plugin doesn't repeat them.
+
+### Scrape
+
+The path needs a token that can read it, as `sys/metrics` does:
+
+```bash
+vault policy write github-app-metrics - <<'EOF'
+path "github-app/metrics" { capabilities = ["read"] }
+EOF
+vault token create -policy=github-app-metrics -period=24h -orphan
+```
+
+```yaml
+# prometheus.yml
+scrape_configs:
+  - job_name: vault-github-app
+    metrics_path: /v1/github-app/metrics
+    scheme: https
+    authorization:
+      credentials_file: /etc/prometheus/vault-github-app-token
+    static_configs:
+      - targets: ["vault-1.example.com:8200", "vault-2.example.com:8200", "vault-3.example.com:8200"]
+```
+
+Each Vault node runs its own copy of the plugin and counts only what it served, so scrape every node, not a load balancer. A mount's path returns only that mount's series. With several mounts, scrape each one.
+
+### Push over OTLP
+
+Nothing is pushed unless an OTLP endpoint is set. Pass the variables at registration:
+
+```bash
+vault plugin register -sha256=<sha> -version=<version> \
+  -env=OTEL_EXPORTER_OTLP_ENDPOINT=https://otel-collector.example.com:4318 \
+  -env=OTEL_EXPORTER_OTLP_HEADERS=authorization=Bearer%20<token> \
+  secret vault-plugin-secrets-github-app
+vault plugin reload -plugin=vault-plugin-secrets-github-app
+```
+
+| Variable | Meaning |
+| --- | --- |
+| `OTEL_EXPORTER_OTLP_ENDPOINT` or `OTEL_EXPORTER_OTLP_METRICS_ENDPOINT` | Turns pushing on. |
+| `OTEL_EXPORTER_OTLP_PROTOCOL` | `http/protobuf` (default) or `grpc`. |
+| `OTEL_METRICS_EXPORTER` | `none` turns pushing off again. `otlp` is the only other value accepted. |
+| `OTEL_METRIC_EXPORT_INTERVAL` | Milliseconds between pushes, default 60000. |
+| `OTEL_SERVICE_NAME`, `OTEL_RESOURCE_ATTRIBUTES` | Default `service.name` is `vault-plugin-secrets-github-app`. Add `host.name` or a node name here to tell Vault nodes apart. |
+
+The exporter also reads the other standard variables, such as `OTEL_EXPORTER_OTLP_HEADERS`, `_CERTIFICATE` and `_TIMEOUT`. If the settings are invalid, the plugin logs an error and runs without metrics. It still issues tokens. The scrape path keeps working while pushing is on.
+
+### What is recorded
+
+The names below are the OpenTelemetry ones. Prometheus names use `_` for `.`, and add `_total` to counters and the unit to the others, as in `github_app_tokens_issued_total` and `github_app_api_request_duration_seconds`. Every series has a `mount` attribute. No attribute holds a repository, run ID or token, so the number of series stays small.
+
+| Metric | Type | Attributes | Counts |
+| --- | --- | --- | --- |
+| `github_app.tokens.issued` | counter | `role` | Tokens handed out. |
+| `github_app.tokens.denied` | counter | `role`, `reason` | Refused token requests. `reason` is `issuer`, `unknown_role`, `caller_not_allowed`, `run_closed`, `installation_not_found`, `github_error` or `internal_error`. `role` is empty for `issuer` and `unknown_role`, so a caller can't make up role names to add series. |
+| `github_app.tokens.revoked` | counter | `trigger`, `result` | Token deletions at GitHub. `trigger` is `lease` (Vault revoked the lease), `run` (`runs/<run_id>/revoke`) or `cleanup` (a token minted but not handed out). `result` is `success` or `failure`. |
+| `github_app.api.request.duration` | histogram, s | `endpoint`, `http.response.status_code`, `error.type` | Every GitHub API call. `error.type` is the status for 4xx and 5xx, or `timeout`, `canceled` or `transport` when there was no response. |
+| `github_app.ratelimit.remaining`, `.limit` | gauge | `bucket`, `installation_id`, `resource` | GitHub's `X-RateLimit-*` headers from the last response. `bucket` is `app` for calls signed with the App JWT, or `installation` for calls made with an installation token, which also set `installation_id`. |
+| `github_app.ratelimit.reset` | gauge, s | as above | When the window resets, as Unix time. |
+| `github_app.jwt.sign_failures` | counter | | App JWTs that couldn't be signed, such as from an unreadable key. A key GitHub rejects shows as `http.response.status_code=401` instead. |
+| `github_app.installation.lookups` | counter | `result` | Installation lookups for `installation_lookup` roles: `cache_hit`, `found`, `not_found`, `stale` (a cached installation GitHub no longer knows, such as after a reinstall) or `error`. |
+
+The endpoints are `create_installation_token`, `delete_installation_token`, `get_app`, `get_installation`, `list_installations` and `list_installation_repositories`.
+
+### Relay metrics
+
+The relay (`github-app-webhook-relay`) serves its metrics at `/metrics` on `METRICS_LISTEN_ADDR`. That is a separate address from the webhook, which faces GitHub. It pushes over OTLP when the same `OTEL_*` variables are set. Its default `service.name` is `github-app-webhook-relay`.
+
+| Metric | Type | Attributes | Counts |
+| --- | --- | --- | --- |
+| `github_app_relay.deliveries` | counter | `event`, `result` | Deliveries answered. `event` is `workflow_run`, `ping`, `other` or `none`. `result` is `revoked`, `retrying`, `retry_queue_full`, `queued`, `queue_failed`, `duplicate`, `ignored`, `bad_signature`, `bad_request`, `too_large` or `busy`. |
+| `github_app_relay.revokes` | counter | `attempt`, `result` | Calls to `runs/<run_id>/revoke`. `attempt` is `first` or `retry`. |
+| `github_app_relay.retry_queue` | gauge | | Failed revokes waiting for a background retry. |
+
+The Lambda relay doesn't record these metrics. Use CloudWatch instead: errors on the receiver function, and the depth of the dead-letter queue for the worker.
+
+### Alerts worth having
+
+| Alert | PromQL |
+| --- | --- |
+| Rate limit under 10% | `github_app_ratelimit_remaining / github_app_ratelimit_limit < 0.1` |
+| GitHub rejects the App key | `increase(github_app_api_request_duration_seconds_count{http_response_status_code="401",endpoint!="delete_installation_token"}[10m]) > 0` |
+| Key can't be used at all | `increase(github_app_jwt_sign_failures_total[10m]) > 0` |
+| GitHub errors | `sum by (mount) (rate(github_app_api_request_duration_seconds_count{error_type=~"5..\|timeout\|transport"}[5m])) > 0` |
+| Tokens not deleted | `increase(github_app_tokens_revoked_total{result="failure"}[15m]) > 0` |
+| Missing installation | `increase(github_app_tokens_denied_total{reason="installation_not_found"}[15m]) > 0` |
+| Runaway workflow | `sum by (mount, role) (rate(github_app_tokens_issued_total[5m])) > <your normal rate>` |
+| Relay can't revoke | `increase(github_app_relay_deliveries_total{result=~"retry_queue_full\|queue_failed"}[15m]) > 0`, or `github_app_relay_retry_queue > 0` for 30m |
+
+A 401 from `delete_installation_token` is normal: it means the token was already gone.
 
 ## Troubleshooting
 

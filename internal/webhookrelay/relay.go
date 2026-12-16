@@ -30,6 +30,7 @@ import (
 	vault "github.com/hashicorp/vault/api"
 
 	"github.com/ashleyconnor/vault-plugin-secrets-github-app/internal/github"
+	"github.com/ashleyconnor/vault-plugin-secrets-github-app/internal/telemetry"
 )
 
 // maxBody caps what is read before the signature is checked. workflow_run
@@ -73,6 +74,8 @@ type Handler struct {
 	// request, such as AWS Lambda.
 	Queue Queue
 	Log   *slog.Logger
+	// Mount is the secrets engine mount, used only to label metrics.
+	Mount string
 	// Timeout bounds each Vault call; GitHub gives up on a delivery after 10s.
 	Timeout time.Duration
 	// MaxInFlight bounds deliveries handled at once; more get 503.
@@ -118,7 +121,15 @@ func (h *Handler) init() {
 			h.after = time.After
 		}
 		h.seen = map[string]time.Time{}
+		if err := telemetry.RegisterRelayRetrying(h.Mount, func() int64 { return int64(len(h.retrying)) }); err != nil {
+			h.log().Warn("could not register the retry queue metric", "error", err)
+		}
 	})
+}
+
+// count records how a delivery was answered.
+func (h *Handler) count(ctx context.Context, event, result string) {
+	telemetry.RelayDelivery(telemetry.WithMount(ctx, h.Mount), event, result)
 }
 
 func (h *Handler) log() *slog.Logger {
@@ -176,10 +187,13 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		reply(w, http.StatusMethodNotAllowed, map[string]any{"error": "POST only"})
 		return
 	}
+	ctx := r.Context()
+	event := r.Header.Get(github.HeaderEvent)
 	select {
 	case h.inFlight <- struct{}{}:
 		defer func() { <-h.inFlight }()
 	default:
+		h.count(ctx, event, "busy")
 		reply(w, http.StatusServiceUnavailable, map[string]any{"error": "busy"})
 		return
 	}
@@ -189,38 +203,45 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		var tooBig *http.MaxBytesError
 		if errors.As(err, &tooBig) {
+			h.count(ctx, event, "too_large")
 			reply(w, http.StatusRequestEntityTooLarge, map[string]any{"error": "body too large"})
 			return
 		}
+		h.count(ctx, event, "bad_request")
 		reply(w, http.StatusBadRequest, map[string]any{"error": "unreadable body"})
 		return
 	}
 	if err := github.VerifySignature(h.Secret, body, r.Header.Get(github.HeaderSignature)); err != nil {
 		h.log().Warn("rejected webhook delivery", "delivery", delivery, "error", err)
+		h.count(ctx, event, "bad_signature")
 		reply(w, http.StatusForbidden, map[string]any{"error": "bad signature"})
 		return
 	}
 
-	event := r.Header.Get(github.HeaderEvent)
 	switch event {
 	case "ping":
+		h.count(ctx, event, "ignored")
 		reply(w, http.StatusOK, map[string]any{"event": event})
 		return
 	case "workflow_run":
 	default:
+		h.count(ctx, event, "ignored")
 		reply(w, http.StatusAccepted, map[string]any{"event": event, "ignored": true})
 		return
 	}
 	ev, err := github.ParseWorkflowRun(body)
 	if err != nil {
+		h.count(ctx, event, "bad_request")
 		reply(w, http.StatusBadRequest, map[string]any{"error": err.Error()})
 		return
 	}
 	if ev.Action != "completed" {
+		h.count(ctx, event, "ignored")
 		reply(w, http.StatusAccepted, map[string]any{"event": event, "action": ev.Action, "ignored": true})
 		return
 	}
 	if h.handled(delivery) {
+		h.count(ctx, event, "duplicate")
 		reply(w, http.StatusOK, map[string]any{"delivery": delivery, "duplicate": true})
 		return
 	}
@@ -232,7 +253,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	n, err := h.revoke(r.Context(), runID, attempt)
+	telemetry.RelayRevoke(telemetry.WithMount(ctx, h.Mount), "first", err)
 	if err == nil {
+		h.count(ctx, event, "revoked")
 		h.markHandled(delivery)
 		h.log().Info("run revoked", "run_id", runID, "run_attempt", attempt, "repository", ev.Repository.FullName,
 			"conclusion", ev.WorkflowRun.Conclusion, "revoked", n, "delivery", delivery)
@@ -245,6 +268,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case h.retrying <- struct{}{}:
 	default:
 		// 502 marks the delivery failed in GitHub, so it can be redelivered by hand.
+		h.count(ctx, event, "retry_queue_full")
 		reply(w, http.StatusBadGateway, map[string]any{"run_id": runID, "error": "revoke failed and the retry queue is full"})
 		return
 	}
@@ -252,6 +276,7 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	h.markHandled(delivery)
 	h.wg.Add(1)
 	go h.retry(runID, attempt, delivery)
+	h.count(ctx, event, "retrying")
 	reply(w, http.StatusAccepted, map[string]any{"run_id": runID, "run_attempt": attempt, "error": "revoke failed; retrying in the background"})
 }
 
@@ -263,10 +288,12 @@ func (h *Handler) queue(ctx context.Context, w http.ResponseWriter, ev *github.W
 	}
 	if err := h.Queue.QueueRun(ctx, runID, attempt, delivery); err != nil {
 		h.log().Error("run queue failed", "run_id", runID, "run_attempt", attempt, "delivery", delivery, "error", err)
+		h.count(ctx, "workflow_run", "queue_failed")
 		reply(w, http.StatusBadGateway, map[string]any{"run_id": runID, "error": "could not queue the revoke"})
 		return
 	}
 	h.markHandled(delivery)
+	h.count(ctx, "workflow_run", "queued")
 	h.log().Info("run queued for revoke", "run_id", runID, "run_attempt", attempt, "repository", ev.Repository.FullName,
 		"conclusion", ev.WorkflowRun.Conclusion, "delivery", delivery)
 	reply(w, http.StatusAccepted, map[string]any{"run_id": runID, "run_attempt": attempt, "queued": true})
@@ -287,6 +314,7 @@ func (h *Handler) retry(runID string, attempt int64, delivery string) {
 	for i, wait := range h.RetryBackoff {
 		<-h.after(wait)
 		n, err := h.revoke(context.Background(), runID, attempt)
+		telemetry.RelayRevoke(telemetry.WithMount(context.Background(), h.Mount), "retry", err)
 		if err == nil {
 			h.log().Info("run revoked on retry", "run_id", runID, "run_attempt", attempt, "retry", i+1, "revoked", n, "delivery", delivery)
 			return
