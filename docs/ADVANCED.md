@@ -1164,10 +1164,12 @@ scrape_configs:
     authorization:
       credentials_file: /etc/prometheus/vault-github-app-token
     static_configs:
-      - targets: ["vault-1.example.com:8200", "vault-2.example.com:8200", "vault-3.example.com:8200"]
+      - targets: ["vault.example.com:8200"] # reaches the active node
 ```
 
-Each Vault node runs its own copy of the plugin and counts only what it served, so scrape every node, not a load balancer. A mount's path returns only that mount's series. With several mounts, scrape each one.
+Vault standbys forward requests to the active node, so the active node's plugin process issues the tokens and also answers a scrape sent to any node. Scrape one address that reaches the active node, such as the cluster's load balancer, not every node: scraping each node would count the same series once per node. With Vault Enterprise performance standbys, which serve reads themselves, scrape every node, since each counts what it served. After a failover or a plugin reload the counters start again from zero, which `rate()` and `increase()` handle.
+
+A mount's path returns only that mount's series. With several mounts, scrape each one.
 
 ### Push over OTLP
 
@@ -1193,7 +1195,7 @@ The exporter also reads the other standard variables, such as `OTEL_EXPORTER_OTL
 
 ### What is recorded
 
-The names below are the OpenTelemetry ones. Prometheus names use `_` for `.`, and add `_total` to counters and the unit to the others, as in `github_app_tokens_issued_total` and `github_app_api_request_duration_seconds`. Every series has a `mount` attribute. No attribute holds a repository, run ID or token, so the number of series stays small.
+The names below are the OpenTelemetry ones. Prometheus names use `_` for `.`, and add `_total` to counters and the unit to the others, as in `github_app_tokens_issued_total` and `github_app_api_request_duration_seconds`. Every series has a `mount` attribute. On Vault Enterprise, `mount` is the full path including the namespace, such as `team-a/github-app`, because that is the mount point Vault gives the plugin. So mounts with the same name in different namespaces get separate series. No attribute holds a repository, run ID or token, so the number of series stays small.
 
 | Metric | Type | Attributes | Counts |
 | --- | --- | --- | --- |
