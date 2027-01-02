@@ -9,3 +9,10 @@ updates:
     directory: /
     schedule:
       interval: weekly
+    groups:
+      # The AWS SDK modules are released together and share go.mod lines, so
+      # separate PRs conflict with each other.
+      aws-sdk:
+        patterns:
+          - github.com/aws/aws-sdk-go-v2*
+          - github.com/aws/smithy-go
